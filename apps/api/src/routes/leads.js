@@ -1,14 +1,16 @@
 import { Hono } from 'hono'
 import { createClient } from '@supabase/supabase-js'
 import { escHtml, isValidEmail } from '../lib/emailUtils.js'
+import { planSlots, describeLocal } from '../lib/sendSlots.js'
 import { looksLikeRefusal, normalizeForMatch, optOutFooter, ALL_FOOTERS } from '../lib/optOut.js'
 
 // Owner-only employer lead actions that need the service role:
 //   POST /:id/send-email   one vetted first-contact or follow-up email
+//   POST /:id/schedule-email, /:id/cancel-scheduled-email   pick when one reviewed email goes out
 //   POST /:id/convert      turn a lead into a row in public.employers
 //
-// There is deliberately no bulk endpoint. One request sends one email to one
-// lead the owner has researched and vetted.
+// There is deliberately no bulk endpoint. One request sends or schedules one
+// email to one lead the owner has researched, vetted and reviewed.
 
 const app = new Hono()
 
@@ -18,6 +20,9 @@ const SUBJECT_MAX = 150
 const BODY_MAX    = 5000
 const FOLLOW_UP_DAYS = 7
 const SENDER_ADDRESS = 'partnerships@bhuiyanworkforce.com'
+const MAX_SCHEDULE_DAYS = 30        // how far ahead an email can be scheduled
+const MAX_SCHEDULED_PER_RUN = 5     // per 15-minute run, so sends are spread out
+const STALE_SCHEDULE_HOURS = 24     // never send a scheduled email that is this late
 
 app.onError((err, c) => {
   console.error('[leads] Unhandled error:', err?.message ?? err)
@@ -331,43 +336,41 @@ app.post('/check-replies', async (c) => {
   return c.json(result)
 })
 
-// ── POST /api/v1/leads/:id/send-email ─────────────────────────────────────────
-app.post('/:id/send-email', async (c) => {
-  const auth = await getOwner(c)
-  if (auth.error) return c.json({ error: auth.error }, auth.status)
+// ── Shared send logic ─────────────────────────────────────────────────────────
+// Used by the manual send route and by the scheduled runner, so a scheduled
+// email passes exactly the same checks as one sent by hand.
+function validateEmailInput(subject, text) {
+  if (!subject || !text) return 'Subject and body are required'
+  if (subject.length > SUBJECT_MAX) return `Subject is over ${SUBJECT_MAX} characters`
+  if (text.length > BODY_MAX) return `Body is over ${BODY_MAX} characters`
+  if (/[\r\n]/.test(subject)) return 'Subject must be a single line'
+  return null
+}
 
-  let body
-  try { body = await c.req.json() } catch { return c.json({ error: 'Invalid JSON body' }, 400) }
+const LEAD_COLUMNS = 'id, company_name, country, contact_email, stage, vetting_status, registry_checked, address_type, do_not_contact, first_contacted_at, email_bounced'
 
-  const subject = String(body?.subject ?? '').trim()
-  const text    = String(body?.body ?? '').trim()
-  if (!subject || !text) return c.json({ error: 'Subject and body are required' }, 400)
-  if (subject.length > SUBJECT_MAX) return c.json({ error: `Subject is over ${SUBJECT_MAX} characters` }, 400)
-  if (text.length > BODY_MAX) return c.json({ error: `Body is over ${BODY_MAX} characters` }, 400)
-  if (/[\r\n]/.test(subject)) return c.json({ error: 'Subject must be a single line' }, 400)
+function leadBlocker(lead) {
+  if (lead.do_not_contact)              return { status: 409, error: 'This lead is marked do not contact' }
+  if (lead.email_bounced)               return { status: 409, error: 'The last email to this address bounced. Correct the address first.' }
+  if (lead.vetting_status !== 'passed') return { status: 409, error: 'Vetting must be marked passed before emailing' }
+  if (!lead.registry_checked)           return { status: 409, error: 'Tick "found in the official company registry" before emailing' }
+  if (lead.address_type !== 'commercial') return { status: 409, error: 'Address type must be commercial before emailing' }
+  if (!lead.contact_email || !isValidEmail(lead.contact_email)) return { status: 400, error: 'This lead has no valid contact email' }
+  return null
+}
 
-  if (!zohoConfigured(c.env)) return c.json({ error: 'Zoho Mail is not configured on the server yet' }, 500)
-
-  const supabase = getSupabase(c.env)
-  const leadId = c.req.param('id')
+async function sendLeadEmail(env, supabase, leadId, subject, text, actorId) {
+  const bad = validateEmailInput(subject, text)
+  if (bad) return { status: 400, error: bad }
+  if (!zohoConfigured(env)) return { status: 500, error: 'Zoho Mail is not configured on the server yet' }
 
   const { data: lead, error: leadErr } = await supabase
-    .from('employer_leads')
-    .select('id, company_name, country, contact_email, stage, vetting_status, registry_checked, address_type, do_not_contact, first_contacted_at, email_bounced')
-    .eq('id', leadId)
-    .maybeSingle()
+    .from('employer_leads').select(LEAD_COLUMNS).eq('id', leadId).maybeSingle()
+  if (leadErr) return { status: 500, error: leadErr.message }
+  if (!lead) return { status: 404, error: 'Lead not found' }
 
-  if (leadErr) return c.json({ error: leadErr.message }, 500)
-  if (!lead) return c.json({ error: 'Lead not found' }, 404)
-
-  if (lead.do_not_contact)              return c.json({ error: 'This lead is marked do not contact' }, 409)
-  if (lead.email_bounced)               return c.json({ error: 'The last email to this address bounced. Correct the address first.' }, 409)
-  if (lead.vetting_status !== 'passed') return c.json({ error: 'Vetting must be marked passed before emailing' }, 409)
-  if (!lead.registry_checked) return c.json({ error: 'Tick "found in the official company registry" before emailing' }, 409)
-  if (lead.address_type !== 'commercial') return c.json({ error: 'Address type must be commercial before emailing' }, 409)
-  if (!lead.contact_email || !isValidEmail(lead.contact_email)) {
-    return c.json({ error: 'This lead has no valid contact email' }, 400)
-  }
+  const blocker = leadBlocker(lead)
+  if (blocker) return blocker
 
   // Caps. Both are counted from the activity log so they survive restarts.
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
@@ -379,23 +382,23 @@ app.post('/:id/send-email', async (c) => {
       .select('id', { count: 'exact', head: true })
       .eq('kind', 'email_sent').eq('lead_id', lead.id),
   ])
-  if (dayErr || leadCountErr) return c.json({ error: 'Could not check send limits' }, 500)
-  const dailyLimit = Number(c.env.LEADS_DAILY_EMAIL_LIMIT) || MAX_EMAILS_PER_DAY
+  if (dayErr || leadCountErr) return { status: 500, error: 'Could not check send limits' }
+  const dailyLimit = Number(env.LEADS_DAILY_EMAIL_LIMIT) || MAX_EMAILS_PER_DAY
   if ((sentToday ?? 0) >= dailyLimit) {
-    return c.json({ error: `Daily limit of ${dailyLimit} emails reached. Try again tomorrow.` }, 429)
+    return { status: 429, error: `Daily limit of ${dailyLimit} emails reached. Try again tomorrow.`, dailyLimitHit: true }
   }
   if ((sentToLead ?? 0) >= MAX_EMAILS_PER_LEAD) {
-    return c.json({ error: `Already sent ${MAX_EMAILS_PER_LEAD} emails to this lead. Pick up the phone or let it rest.` }, 429)
+    return { status: 429, error: `Already sent ${MAX_EMAILS_PER_LEAD} emails to this lead. Pick up the phone or let it rest.` }
   }
 
   const fullText = `${text}\n\n${optOutFooter(lead.country, text)}`
 
   let sent
   try {
-    sent = await sendViaZoho(c.env, { to: lead.contact_email, subject, html: textToHtml(fullText) })
+    sent = await sendViaZoho(env, { to: lead.contact_email, subject, html: textToHtml(fullText) })
   } catch (err) {
     console.error('[leads] Zoho send failed:', err?.message ?? err)
-    return c.json({ error: err?.message ?? 'Email provider rejected the message' }, 502)
+    return { status: 502, error: err?.message ?? 'Email provider rejected the message' }
   }
 
   const now = new Date().toISOString()
@@ -404,12 +407,8 @@ app.post('/:id/send-email', async (c) => {
   const setFollowUp = !['won', 'lost'].includes(lead.stage)
 
   const { error: actErr } = await supabase.from('employer_lead_activities').insert({
-    lead_id: lead.id,
-    kind: 'email_sent',
-    summary: `Email sent: ${subject}`,
-    created_by: auth.profile.id,
+    lead_id: lead.id, kind: 'email_sent', summary: `Email sent: ${subject}`, created_by: actorId,
   })
-
   const { error: updErr } = await supabase.from('employer_leads').update({
     last_contacted_at: now,
     first_contacted_at: lead.first_contacted_at ?? now,
@@ -420,11 +419,236 @@ app.post('/:id/send-email', async (c) => {
   // The email already went out, so a logging failure is reported but not fatal.
   if (actErr || updErr) {
     console.error('[leads] sent but failed to log:', actErr?.message, updErr?.message)
-    return c.json({ success: true, id: sent.id, warning: 'Email sent, but the activity log did not save' })
+    return { success: true, id: sent.id, warning: 'Email sent, but the activity log did not save' }
+  }
+  return { success: true, id: sent.id }
+}
+
+// ── POST /api/v1/leads/:id/send-email ─────────────────────────────────────────
+app.post('/:id/send-email', async (c) => {
+  const auth = await getOwner(c)
+  if (auth.error) return c.json({ error: auth.error }, auth.status)
+
+  let body
+  try { body = await c.req.json() } catch { return c.json({ error: 'Invalid JSON body' }, 400) }
+
+  const subject = String(body?.subject ?? '').trim()
+  const text    = String(body?.body ?? '').trim()
+  const result = await sendLeadEmail(c.env, getSupabase(c.env), c.req.param('id'), subject, text, auth.profile.id)
+  if (result.error) return c.json({ error: result.error }, result.status)
+  return c.json(result)
+})
+
+// ── POST /api/v1/leads/:id/schedule-email ─────────────────────────────────────
+// Stores one reviewed email and the time to send it. Nothing is sent now.
+app.post('/:id/schedule-email', async (c) => {
+  const auth = await getOwner(c)
+  if (auth.error) return c.json({ error: auth.error }, auth.status)
+
+  let body
+  try { body = await c.req.json() } catch { return c.json({ error: 'Invalid JSON body' }, 400) }
+
+  const subject = String(body?.subject ?? '').trim()
+  const text    = String(body?.body ?? '').trim()
+  const bad = validateEmailInput(subject, text)
+  if (bad) return c.json({ error: bad }, 400)
+
+  const sendAt = new Date(body?.send_at)
+  if (Number.isNaN(sendAt.getTime())) return c.json({ error: 'Pick a valid send time' }, 400)
+  const minutesAhead = (sendAt.getTime() - Date.now()) / 60000
+  if (minutesAhead < 5) return c.json({ error: 'Pick a time at least 5 minutes from now' }, 400)
+  if (minutesAhead > MAX_SCHEDULE_DAYS * 24 * 60) return c.json({ error: `Pick a time within the next ${MAX_SCHEDULE_DAYS} days` }, 400)
+
+  const supabase = getSupabase(c.env)
+  const leadId = c.req.param('id')
+  const { data: lead, error: leadErr } = await supabase
+    .from('employer_leads').select(LEAD_COLUMNS).eq('id', leadId).maybeSingle()
+  if (leadErr) return c.json({ error: leadErr.message }, 500)
+  if (!lead) return c.json({ error: 'Lead not found' }, 404)
+  const blocker = leadBlocker(lead)
+  if (blocker) return c.json({ error: blocker.error }, blocker.status)
+  if (['replied', 'negotiating', 'won', 'lost'].includes(lead.stage)) {
+    return c.json({ error: 'This lead has already replied or been closed. Write to them by hand.' }, 409)
   }
 
-  return c.json({ success: true, id: sent.id })
+  const { error: updErr } = await supabase.from('employer_leads').update({
+    scheduled_send_at: sendAt.toISOString(),
+    scheduled_subject: subject,
+    scheduled_body: text,
+    scheduled_by: auth.profile.id,
+  }).eq('id', lead.id)
+  if (updErr) return c.json({ error: updErr.message }, 500)
+
+  await supabase.from('employer_lead_activities').insert({
+    lead_id: lead.id, kind: 'note',
+    summary: `Email scheduled for ${sendAt.toISOString()}: ${subject}`,
+    created_by: auth.profile.id,
+  })
+  return c.json({ success: true, scheduled_send_at: sendAt.toISOString() })
 })
+
+// ── POST /api/v1/leads/:id/cancel-scheduled-email ─────────────────────────────
+app.post('/:id/cancel-scheduled-email', async (c) => {
+  const auth = await getOwner(c)
+  if (auth.error) return c.json({ error: auth.error }, auth.status)
+  const supabase = getSupabase(c.env)
+  const leadId = c.req.param('id')
+  const { data, error } = await supabase.from('employer_leads')
+    .update({ scheduled_send_at: null, scheduled_subject: null, scheduled_body: null, scheduled_by: null })
+    .eq('id', leadId).not('scheduled_send_at', 'is', null).select('id')
+  if (error) return c.json({ error: error.message }, 500)
+  if (!data?.length) return c.json({ error: 'Nothing was scheduled for this lead' }, 404)
+  await supabase.from('employer_lead_activities').insert({
+    lead_id: leadId, kind: 'note', summary: 'Scheduled email cancelled', created_by: auth.profile.id,
+  })
+  return c.json({ success: true })
+})
+
+// ── POST /api/v1/leads/queue-emails ───────────────────────────────────────────
+// Bulk scheduling for leads imported with their own saved email (draft_subject
+// and draft_body). Body: { per_day?: 1-20 (default 10), confirm?: boolean, lead_ids?: string[] }
+//   confirm false (default): returns the plan and changes nothing, for review.
+//   confirm true: recomputes the plan and schedules it.
+// Only first-contact emails are queued. Every gate that applies to a manual send
+// is applied here, and again by the runner at the moment of sending.
+const QUEUE_MAX_LEADS = 200
+
+app.post('/queue-emails', async (c) => {
+  const auth = await getOwner(c)
+  if (auth.error) return c.json({ error: auth.error }, auth.status)
+
+  let body = {}
+  try { body = await c.req.json() } catch { /* empty body is fine */ }
+  const confirm = body?.confirm === true
+  const dailyCap = Math.min(Number(c.env.LEADS_DAILY_EMAIL_LIMIT) || MAX_EMAILS_PER_DAY, MAX_EMAILS_PER_DAY)
+  const perDay = Math.max(1, Math.min(Math.floor(Number(body?.per_day)) || 10, dailyCap))
+  const onlyIds = Array.isArray(body?.lead_ids) ? body.lead_ids.map(String) : null
+
+  const supabase = getSupabase(c.env)
+  let q = supabase.from('employer_leads')
+    .select(`${LEAD_COLUMNS}, draft_subject, draft_body, created_at`)
+    .in('stage', ['new', 'researching', 'vetted'])
+    .is('first_contacted_at', null)
+    .is('scheduled_send_at', null)
+    .not('draft_subject', 'is', null)
+    .not('draft_body', 'is', null)
+    .order('created_at', { ascending: true })
+    .limit(QUEUE_MAX_LEADS)
+  if (onlyIds?.length) q = q.in('id', onlyIds)
+  const { data: leads, error: leadsErr } = await q
+  if (leadsErr) return c.json({ error: leadsErr.message }, 500)
+
+  const skipped = []
+  const eligible = []
+  for (const lead of leads ?? []) {
+    const blocker = leadBlocker(lead)
+    const badDraft = validateEmailInput(String(lead.draft_subject ?? '').trim(), String(lead.draft_body ?? '').trim())
+    if (blocker) skipped.push({ id: lead.id, company_name: lead.company_name, reason: blocker.error })
+    else if (badDraft) skipped.push({ id: lead.id, company_name: lead.company_name, reason: `Saved email: ${badDraft}` })
+    else eligible.push(lead)
+  }
+
+  // Emails already sent in the last 24h and already scheduled count towards the daily cap.
+  const sinceIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+  const [sentRes, schedRes] = await Promise.all([
+    supabase.from('employer_lead_activities').select('created_at').eq('kind', 'email_sent').gte('created_at', sinceIso),
+    supabase.from('employer_leads').select('scheduled_send_at').not('scheduled_send_at', 'is', null),
+  ])
+  if (sentRes.error || schedRes.error) return c.json({ error: 'Could not read current sends' }, 500)
+  const taken = [
+    ...(sentRes.data ?? []).map(r => Date.parse(r.created_at)),
+    ...(schedRes.data ?? []).map(r => Date.parse(r.scheduled_send_at)),
+  ].filter(Number.isFinite)
+
+  const { plan, unplaced } = planSlots({ leads: eligible, taken, perDay })
+  for (const u of unplaced) skipped.push(u)
+
+  const items = plan.map(p => ({
+    id: p.id, company_name: p.company_name, country: p.country,
+    send_at: new Date(p.sendAt).toISOString(), local_time: `${describeLocal(p.sendAt, p.tz)} (${p.tz})`,
+  }))
+
+  if (!confirm) return c.json({ confirmed: false, per_day: perDay, plan: items, skipped })
+
+  const byId = new Map(eligible.map(l => [l.id, l]))
+  let scheduled = 0
+  for (const item of items) {
+    const lead = byId.get(item.id)
+    const { data: upd, error: updErr } = await supabase.from('employer_leads').update({
+      scheduled_send_at: item.send_at,
+      scheduled_subject: String(lead.draft_subject).trim(),
+      scheduled_body: String(lead.draft_body).trim(),
+      scheduled_by: auth.profile.id,
+    }).eq('id', item.id).is('scheduled_send_at', null).is('first_contacted_at', null).select('id')
+    if (updErr || !upd?.length) { skipped.push({ id: item.id, company_name: item.company_name, reason: 'Could not save the schedule' }); continue }
+    await supabase.from('employer_lead_activities').insert({
+      lead_id: item.id, kind: 'note',
+      summary: `Email queued for ${item.local_time}: ${String(lead.draft_subject).trim().slice(0, 100)}`,
+      created_by: auth.profile.id,
+    })
+    scheduled += 1
+  }
+  return c.json({ confirmed: true, per_day: perDay, scheduled, plan: items, skipped })
+})
+
+// ── Scheduled runner ──────────────────────────────────────────────────────────
+// Called by the every-15-minutes cron in index.js. Each due email is claimed
+// first (schedule cleared) so two overlapping runs can never send it twice.
+// A failed send is NOT retried automatically: it is logged on the lead so the
+// owner decides, instead of a surprise late email or a duplicate.
+export async function runScheduledSends(env) {
+  const out = { sent: 0, cancelled: 0, failed: 0, waiting: 0 }
+  if (!zohoConfigured(env)) return { ...out, error: 'Zoho Mail is not configured on the server yet' }
+
+  const supabase = getSupabase(env)
+  const { data: due, error } = await supabase
+    .from('employer_leads')
+    .select('id, stage, scheduled_send_at, scheduled_subject, scheduled_body, scheduled_by')
+    .not('scheduled_send_at', 'is', null)
+    .lte('scheduled_send_at', new Date().toISOString())
+    .order('scheduled_send_at', { ascending: true })
+    .limit(MAX_SCHEDULED_PER_RUN)
+  if (error) return { ...out, error: error.message }
+
+  const note = (lead_id, summary) =>
+    supabase.from('employer_lead_activities').insert({ lead_id, kind: 'note', summary })
+
+  for (const row of due ?? []) {
+    // Claim it. If another run got there first, the update matches nothing.
+    const { data: claimed } = await supabase.from('employer_leads')
+      .update({ scheduled_send_at: null, scheduled_subject: null, scheduled_body: null, scheduled_by: null })
+      .eq('id', row.id).eq('scheduled_send_at', row.scheduled_send_at).select('id')
+    if (!claimed?.length) continue
+
+    const lateMs = Date.now() - Date.parse(row.scheduled_send_at)
+    if (lateMs > STALE_SCHEDULE_HOURS * 60 * 60 * 1000) {
+      await note(row.id, `Scheduled email not sent: it was over ${STALE_SCHEDULE_HOURS} hours late. Reschedule it if you still want it to go.`)
+      out.cancelled += 1
+      continue
+    }
+    if (['replied', 'negotiating', 'won', 'lost'].includes(row.stage)) {
+      await note(row.id, 'Scheduled email cancelled: the lead has replied or been closed since you scheduled it.')
+      out.cancelled += 1
+      continue
+    }
+
+    const result = await sendLeadEmail(env, supabase, row.id, row.scheduled_subject ?? '', row.scheduled_body ?? '', row.scheduled_by)
+    if (result.success) { out.sent += 1; continue }
+
+    if (result.dailyLimitHit) {
+      // Put it back for the next run and stop for now.
+      await supabase.from('employer_leads').update({
+        scheduled_send_at: row.scheduled_send_at, scheduled_subject: row.scheduled_subject,
+        scheduled_body: row.scheduled_body, scheduled_by: row.scheduled_by,
+      }).eq('id', row.id)
+      out.waiting += 1
+      break
+    }
+    await note(row.id, `Scheduled email not sent: ${result.error}`)
+    out.failed += 1
+  }
+  return out
+}
 
 // ── POST /api/v1/leads/:id/convert ────────────────────────────────────────────
 app.post('/:id/convert', async (c) => {
