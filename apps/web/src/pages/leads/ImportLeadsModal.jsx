@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import * as XLSX from 'xlsx'
 import { X, Upload } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
+import { parseMarkdownLeads, guessCountryFromFileName } from './markdownLeads'
 
 const SOURCE_TYPES = ['registry', 'job_board', 'referral', 'event', 'website', 'other']
 const BATCH = 50
@@ -25,6 +26,8 @@ const ALIASES = {
 }
 
 const inputClass = 'bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-slate-100 placeholder-slate-600 focus:outline-none focus:border-indigo-500'
+
+const KNOWN_KEYS = new Set(Object.values(ALIASES).flat())
 
 function norm(h) { return String(h ?? '').toLowerCase().replace(/[^a-z0-9]/g, '') }
 function clean(v) { const s = String(v ?? '').trim(); return s || null }
@@ -68,10 +71,15 @@ export default function ImportLeadsModal({ onClose, onImported }) {
     setResult(null)
     setBusy(true)
     try {
-      const buffer = await file.arrayBuffer()
-      const workbook = XLSX.read(buffer, { type: 'array' })
-      const sheet = workbook.Sheets[workbook.SheetNames[0]]
-      const raw = XLSX.utils.sheet_to_json(sheet, { defval: '' })
+      let raw
+      if (/\.(md|markdown)$/i.test(file.name) || file.type === 'text/markdown') {
+        raw = parseMarkdownLeads(await file.text(), KNOWN_KEYS)
+      } else {
+        const buffer = await file.arrayBuffer()
+        const workbook = XLSX.read(buffer, { type: 'array' })
+        const sheet = workbook.Sheets[workbook.SheetNames[0]]
+        raw = XLSX.utils.sheet_to_json(sheet, { defval: '' })
+      }
       if (raw.length === 0) throw new Error('The first sheet has no rows')
       if (raw.length > 1000) throw new Error('Import up to 1000 rows at a time')
 
@@ -85,6 +93,8 @@ export default function ImportLeadsModal({ onClose, onImported }) {
 
       setRows(raw.map(mapRow))
       setFileName(file.name)
+      const guess = guessCountryFromFileName(file.name)
+      if (guess && !defaultCountry.trim()) setDefaultCountry(guess)
     } catch (err) {
       setRows(null)
       setError(err.message || 'Could not read that file')
@@ -170,7 +180,7 @@ export default function ImportLeadsModal({ onClose, onImported }) {
           ) : (
             <>
               <p className="text-slate-500 text-xs">
-                Upload an Excel or CSV file with a header row. Recognised columns: company, country, industry, website,
+                Upload an Excel, CSV or Markdown (.md) file. Excel and CSV need a header row. Markdown can be a table, one "## Company" heading per lead with "Email:" and "Body:" lines, or numbered "## 1. email" sections with To and Subject lines. The country is guessed from the file name if you leave it blank. Recognised columns: company, country, industry, website,
                 contact name, role, email (or "Send to (email)"), phone, roles needed, source, notes, and an optional email subject and body saved as the draft. Every lead needs a source, either in its row or in the box below.
                 Companies already in Leads or Employers are skipped.
               </p>
@@ -191,8 +201,8 @@ export default function ImportLeadsModal({ onClose, onImported }) {
               </label>
 
               <label className="flex items-center justify-center gap-2 border border-dashed border-slate-700 rounded-xl py-4 text-slate-400 text-sm cursor-pointer">
-                <Upload size={16} /> {fileName || 'Choose .xlsx or .csv file'}
-                <input type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={handleFile} />
+                <Upload size={16} /> {fileName || 'Choose .xlsx, .csv or .md file'}
+                <input type="file" accept=".xlsx,.xls,.csv,.md,.markdown,text/markdown" className="hidden" onChange={handleFile} />
               </label>
 
               {rows && (
