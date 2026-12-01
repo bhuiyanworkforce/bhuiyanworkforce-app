@@ -668,6 +668,7 @@ app.post('/auto-vet', async (c) => {
       vetting_notes: `${AUTO_VET_NOTE} company-domain email with a working mail server. The company registry was not checked.`,
     }).in('id', passIds).eq('vetting_status', 'pending')
     if (passErr) return c.json({ error: passErr.message }, 500)
+    await supabase.from('employer_leads').update({ stage: 'vetted' }).in('id', passIds).in('stage', ['new', 'researching'])
     await supabase.from('employer_lead_activities').insert(passIds.map(id => ({
       lead_id: id, kind: 'vetting', summary: 'Auto-vetted: company-domain email, mail server found, registry not checked', created_by: auth.profile.id,
     })))
