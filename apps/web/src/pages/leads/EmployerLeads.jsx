@@ -240,6 +240,83 @@ AddLeadModal.propTypes = {
   onSaved: PropTypes.func.isRequired,
 }
 
+// ── Auto-vet ──────────────────────────────────────────────────────────────────
+function AutoVetModal({ onClose, onDone }) {
+  const [running, setRunning] = useState(false)
+  const [finished, setFinished] = useState(false)
+  const [error, setError] = useState('')
+  const [passed, setPassed] = useState(0)
+  const [flagged, setFlagged] = useState([])
+  const [unchecked, setUnchecked] = useState(0)
+  useEscape(onClose)
+
+  async function start() {
+    setRunning(true)
+    setError('')
+    let p = 0
+    const f = []
+    let u = 0
+    try {
+      for (let round = 0; round < 60; round++) {
+        const r = await callLeadsApi('/auto-vet', {})
+        p += r.passed
+        f.push(...r.flagged)
+        u += r.unchecked
+        setPassed(p); setFlagged([...f]); setUnchecked(u)
+        if (r.remaining === 0 || (r.passed + r.flagged.length === 0)) break
+      }
+      setFinished(true)
+      onDone()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setRunning(false)
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-[60] bg-black/70 flex items-end justify-center">
+      <div role="dialog" aria-modal="true" aria-labelledby="autovet-title" className="bg-[#0D1626] border border-slate-800 rounded-t-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto mb-16">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800 sticky top-0 bg-[#0D1626]">
+          <h2 id="autovet-title" className="text-slate-100 font-bold text-lg">Auto-vet leads</h2>
+          <button type="button" onClick={onClose} aria-label="Close"><X size={20} className="text-slate-400" /></button>
+        </div>
+        <div className="p-5 pb-10 flex flex-col gap-4">
+          {error && <p className="text-red-400 text-sm bg-red-500/10 px-4 py-2 rounded-xl">{error}</p>}
+          <p className="text-slate-500 text-xs">Passes every pending lead whose email is on a company domain (not Gmail, Yahoo and similar) and whose domain can receive mail. It does not check any company registry, so those leads are marked auto-vetted, not registry-checked. Anything else stays pending for you, with a note saying why. Leads you have already touched are left alone.</p>
+          {(running || finished) && (
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 text-sm flex flex-col gap-1">
+              <p className="text-slate-200"><span className="font-bold text-emerald-400">{passed}</span> passed</p>
+              <p className="text-slate-400">{flagged.length} left for you to check</p>
+              {unchecked > 0 && <p className="text-amber-400">{unchecked} could not be checked right now. Run it again later.</p>}
+              {running && <p className="text-slate-500">Working…</p>}
+            </div>
+          )}
+          {flagged.length > 0 && (
+            <ul className="flex flex-col gap-1">
+              {flagged.slice(0, 40).map((x, i) => <li key={`${x.company_name}-${i}`} className="text-slate-500 text-xs"><span className="text-slate-300">{x.company_name}</span>: {x.reason}</li>)}
+              {flagged.length > 40 && <li className="text-slate-500 text-xs">and {flagged.length - 40} more. Open the leads to see each note.</li>}
+            </ul>
+          )}
+          {finished ? (
+            <button type="button" onClick={onClose} className="w-full bg-slate-800 text-slate-200 py-3 rounded-xl font-bold text-sm">Done</button>
+          ) : (
+            <button type="button" onClick={start} disabled={running}
+              className="w-full bg-gradient-to-r from-emerald-500 to-teal-600 text-white py-3 rounded-xl font-bold text-sm disabled:opacity-50">
+              {running ? 'Vetting…' : 'Start auto-vetting'}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+AutoVetModal.propTypes = {
+  onClose: PropTypes.func.isRequired,
+  onDone: PropTypes.func.isRequired,
+}
+
 // ── Queue emails (bulk schedule for imported leads) ───────────────────────────
 function QueueEmailsModal({ onClose, onDone }) {
   const [perDay, setPerDay] = useState(10)
@@ -431,6 +508,7 @@ EmailModal.propTypes = {
     draft_subject: PropTypes.string,
     draft_body: PropTypes.string,
     scheduled_send_at: PropTypes.string,
+    auto_vetted: PropTypes.bool,
     first_contacted_at: PropTypes.string,
   }).isRequired,
   onClose: PropTypes.func.isRequired,
@@ -525,7 +603,7 @@ function LeadDetail({ lead, onClose, onChanged }) {
 
   const stageStyle = STAGE_STYLE[lead.stage] ?? STAGE_STYLE.new
   const dueNow = lead.next_follow_up && lead.next_follow_up <= todayISO() && !['won', 'lost'].includes(lead.stage)
-  const vettingOk = lead.vetting_status === 'passed' && lead.registry_checked && lead.address_type === 'commercial'
+  const vettingOk = lead.vetting_status === 'passed' && (lead.registry_checked || lead.auto_vetted) && lead.address_type === 'commercial'
   const canEmail = !lead.do_not_contact && !lead.email_bounced && vettingOk && !!lead.contact_email
   const canWhatsApp = !lead.do_not_contact && vettingOk && !!lead.contact_phone
   const canConvert = !lead.converted_employer_id && lead.vetting_status === 'passed' && CONVERT_STAGES.includes(lead.stage)
@@ -747,6 +825,7 @@ LeadDetail.propTypes = {
     draft_subject: PropTypes.string,
     draft_body: PropTypes.string,
     scheduled_send_at: PropTypes.string,
+    auto_vetted: PropTypes.bool,
   }).isRequired,
   onClose: PropTypes.func.isRequired,
   onChanged: PropTypes.func.isRequired,
@@ -765,6 +844,7 @@ export default function EmployerLeads() {
   const [showAdd, setShowAdd] = useState(false)
   const [showImport, setShowImport] = useState(false)
   const [showQueue, setShowQueue] = useState(false)
+  const [showVet, setShowVet] = useState(false)
   const [selectedId, setSelectedId] = useState(null)
   const [confirmDelete, setConfirmDelete] = useState(null)
 
@@ -845,6 +925,9 @@ export default function EmployerLeads() {
           </button>
           <button type="button" onClick={handleCheckInbox} disabled={checking} aria-label="Check inbox for replies" className="p-2 rounded-xl bg-slate-800 text-slate-400 disabled:opacity-50">
             <Inbox size={16} className={checking ? 'animate-pulse' : ''} />
+          </button>
+          <button type="button" onClick={() => setShowVet(true)} aria-label="Auto-vet leads" className="p-2 rounded-xl bg-slate-800 text-slate-400">
+            <ShieldCheck size={16} />
           </button>
           <button type="button" onClick={() => setShowQueue(true)} aria-label="Queue emails" className="p-2 rounded-xl bg-slate-800 text-slate-400">
             <CalendarClock size={16} />
@@ -932,6 +1015,7 @@ export default function EmployerLeads() {
       )}
 
       {showAdd && <AddLeadModal onClose={() => setShowAdd(false)} onSaved={() => { setShowAdd(false); fetchLeads() }} />}
+      {showVet && <AutoVetModal onClose={() => setShowVet(false)} onDone={() => fetchLeads()} />}
       {showQueue && <QueueEmailsModal onClose={() => setShowQueue(false)} onDone={() => fetchLeads()} />}
       {showImport && <ImportLeadsModal onClose={() => setShowImport(false)} onImported={() => fetchLeads()} />}
       {selected && <LeadDetail lead={selected} onClose={() => setSelectedId(null)} onChanged={handleChanged} />}
