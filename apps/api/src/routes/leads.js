@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { createClient } from '@supabase/supabase-js'
 import { escHtml, isValidEmail } from '../lib/emailUtils.js'
-import { planSlots, describeLocal } from '../lib/sendSlots.js'
+import { planSlots, describeLocal, describeDhaka, dhakaDateKey, dhakaDayStartMs, isValidSlot, timeZoneForCountry } from '../lib/sendSlots.js'
 import { looksLikeRefusal, normalizeForMatch, optOutFooter, ALL_FOOTERS } from '../lib/optOut.js'
 
 // Owner-only employer lead actions that need the service role:
@@ -14,13 +14,13 @@ import { looksLikeRefusal, normalizeForMatch, optOutFooter, ALL_FOOTERS } from '
 
 const app = new Hono()
 
-const MAX_EMAILS_PER_DAY  = 20   // across all leads, rolling 24h; override with LEADS_DAILY_EMAIL_LIMIT
+const MAX_EMAILS_PER_DAY  = 20   // across all leads, per Dhaka calendar day; LEADS_DAILY_EMAIL_LIMIT can only lower it
 const MAX_EMAILS_PER_LEAD = 3    // first contact plus two follow-ups
 const SUBJECT_MAX = 150
 const BODY_MAX    = 5000
 const FOLLOW_UP_DAYS = 7
 const SENDER_ADDRESS = 'partnerships@bhuiyanworkforce.com'
-const MAX_SCHEDULE_DAYS = 30        // how far ahead an email can be scheduled
+const MAX_SCHEDULE_DAYS = 60        // how far ahead an email can be scheduled
 const MAX_SCHEDULED_PER_RUN = 5     // per 15-minute run, so sends are spread out
 const STALE_SCHEDULE_HOURS = 24     // never send a scheduled email that is this late
 
@@ -373,7 +373,7 @@ async function sendLeadEmail(env, supabase, leadId, subject, text, actorId) {
   if (blocker) return blocker
 
   // Caps. Both are counted from the activity log so they survive restarts.
-  const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+  const since = new Date(dhakaDayStartMs(Date.now())).toISOString()   // start of today in Dhaka
   const [{ count: sentToday, error: dayErr }, { count: sentToLead, error: leadCountErr }] = await Promise.all([
     supabase.from('employer_lead_activities')
       .select('id', { count: 'exact', head: true })
@@ -383,7 +383,7 @@ async function sendLeadEmail(env, supabase, leadId, subject, text, actorId) {
       .eq('kind', 'email_sent').eq('lead_id', lead.id),
   ])
   if (dayErr || leadCountErr) return { status: 500, error: 'Could not check send limits' }
-  const dailyLimit = Number(env.LEADS_DAILY_EMAIL_LIMIT) || MAX_EMAILS_PER_DAY
+  const dailyLimit = Math.min(Number(env.LEADS_DAILY_EMAIL_LIMIT) || MAX_EMAILS_PER_DAY, MAX_EMAILS_PER_DAY)
   if ((sentToday ?? 0) >= dailyLimit) {
     return { status: 429, error: `Daily limit of ${dailyLimit} emails reached. Try again tomorrow.`, dailyLimitHit: true }
   }
@@ -506,38 +506,37 @@ app.post('/:id/cancel-scheduled-email', async (c) => {
 
 // ── POST /api/v1/leads/queue-emails ───────────────────────────────────────────
 // Bulk scheduling for leads imported with their own saved email (draft_subject
-// and draft_body). Body: { per_day?: 1-20 (default 10), confirm?: boolean, lead_ids?: string[] }
-//   confirm false (default): returns the plan and changes nothing, for review.
-//   confirm true: recomputes the plan and schedules it.
-// Only first-contact emails are queued. Every gate that applies to a manual send
-// is applied here, and again by the runner at the moment of sending.
-const QUEUE_MAX_LEADS = 200
+// and draft_body). Two steps, both POST:
+//   { }                                  -> preview: the full plan, nothing saved
+//   { confirm: true, items: [{id, send_at}] } -> saves one chunk of that plan
+// The page sends the plan back in chunks (QUEUE_APPLY_CHUNK) so one request never
+// makes more database calls than the Worker allows. Every item is checked again
+// here: the lead must still be eligible, the time must be an allowed slot for its
+// country, no other email may hold that instant, and the day must have room.
+// Only first-contact emails are queued. Once a lead is scheduled it never shows
+// up in the queue again unless you cancel its schedule.
+const QUEUE_MAX_LEADS = 1000
+const QUEUE_APPLY_CHUNK = 12
 
-app.post('/queue-emails', async (c) => {
-  const auth = await getOwner(c)
-  if (auth.error) return c.json({ error: auth.error }, auth.status)
+function dailyCap(env) {
+  return Math.min(Number(env.LEADS_DAILY_EMAIL_LIMIT) || MAX_EMAILS_PER_DAY, MAX_EMAILS_PER_DAY)
+}
 
-  let body = {}
-  try { body = await c.req.json() } catch { /* empty body is fine */ }
-  const confirm = body?.confirm === true
-  const dailyCap = Math.min(Number(c.env.LEADS_DAILY_EMAIL_LIMIT) || MAX_EMAILS_PER_DAY, MAX_EMAILS_PER_DAY)
-  const perDay = Math.max(1, Math.min(Math.floor(Number(body?.per_day)) || 10, dailyCap))
-  const onlyIds = Array.isArray(body?.lead_ids) ? body.lead_ids.map(String) : null
+// Emails sent so far today (Dhaka) plus every email already scheduled.
+async function takenInstants(supabase) {
+  const dayStartIso = new Date(dhakaDayStartMs(Date.now())).toISOString()
+  const [sentRes, schedRes] = await Promise.all([
+    supabase.from('employer_lead_activities').select('created_at').eq('kind', 'email_sent').gte('created_at', dayStartIso),
+    supabase.from('employer_leads').select('scheduled_send_at').not('scheduled_send_at', 'is', null).limit(5000),
+  ])
+  if (sentRes.error || schedRes.error) return null
+  return [
+    ...(sentRes.data ?? []).map(r => Date.parse(r.created_at)),
+    ...(schedRes.data ?? []).map(r => Date.parse(r.scheduled_send_at)),
+  ].filter(Number.isFinite)
+}
 
-  const supabase = getSupabase(c.env)
-  let q = supabase.from('employer_leads')
-    .select(`${LEAD_COLUMNS}, draft_subject, draft_body, created_at`)
-    .in('stage', ['new', 'researching', 'vetted'])
-    .is('first_contacted_at', null)
-    .is('scheduled_send_at', null)
-    .not('draft_subject', 'is', null)
-    .not('draft_body', 'is', null)
-    .order('created_at', { ascending: true })
-    .limit(QUEUE_MAX_LEADS)
-  if (onlyIds?.length) q = q.in('id', onlyIds)
-  const { data: leads, error: leadsErr } = await q
-  if (leadsErr) return c.json({ error: leadsErr.message }, 500)
-
+function eligibleLeads(leads) {
   const skipped = []
   const eligible = []
   for (const lead of leads ?? []) {
@@ -547,48 +546,133 @@ app.post('/queue-emails', async (c) => {
     else if (badDraft) skipped.push({ id: lead.id, company_name: lead.company_name, reason: `Saved email: ${badDraft}` })
     else eligible.push(lead)
   }
+  return { eligible, skipped }
+}
 
-  // Emails already sent in the last 24h and already scheduled count towards the daily cap.
-  const sinceIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
-  const [sentRes, schedRes] = await Promise.all([
-    supabase.from('employer_lead_activities').select('created_at').eq('kind', 'email_sent').gte('created_at', sinceIso),
-    supabase.from('employer_leads').select('scheduled_send_at').not('scheduled_send_at', 'is', null),
-  ])
-  if (sentRes.error || schedRes.error) return c.json({ error: 'Could not read current sends' }, 500)
-  const taken = [
-    ...(sentRes.data ?? []).map(r => Date.parse(r.created_at)),
-    ...(schedRes.data ?? []).map(r => Date.parse(r.scheduled_send_at)),
-  ].filter(Number.isFinite)
+function baseLeadQuery(supabase) {
+  return supabase.from('employer_leads')
+    .select(`${LEAD_COLUMNS}, draft_subject, draft_body, created_at`)
+    .in('stage', ['new', 'researching', 'vetted'])
+    .is('first_contacted_at', null)
+    .is('scheduled_send_at', null)
+    .not('draft_subject', 'is', null)
+    .not('draft_body', 'is', null)
+}
 
-  const { plan, unplaced } = planSlots({ leads: eligible, taken, perDay })
-  for (const u of unplaced) skipped.push(u)
+app.post('/queue-emails', async (c) => {
+  const auth = await getOwner(c)
+  if (auth.error) return c.json({ error: auth.error }, auth.status)
 
-  const items = plan.map(p => ({
-    id: p.id, company_name: p.company_name, country: p.country,
-    send_at: new Date(p.sendAt).toISOString(), local_time: `${describeLocal(p.sendAt, p.tz)} (${p.tz})`,
-  }))
+  let body = {}
+  try { body = await c.req.json() } catch { /* empty body is fine */ }
+  const supabase = getSupabase(c.env)
+  const perDay = dailyCap(c.env)
+  const taken = await takenInstants(supabase)
+  if (!taken) return c.json({ error: 'Could not read current sends' }, 500)
 
-  if (!confirm) return c.json({ confirmed: false, per_day: perDay, plan: items, skipped })
-
-  const byId = new Map(eligible.map(l => [l.id, l]))
-  let scheduled = 0
-  for (const item of items) {
-    const lead = byId.get(item.id)
-    const { data: upd, error: updErr } = await supabase.from('employer_leads').update({
-      scheduled_send_at: item.send_at,
-      scheduled_subject: String(lead.draft_subject).trim(),
-      scheduled_body: String(lead.draft_body).trim(),
-      scheduled_by: auth.profile.id,
-    }).eq('id', item.id).is('scheduled_send_at', null).is('first_contacted_at', null).select('id')
-    if (updErr || !upd?.length) { skipped.push({ id: item.id, company_name: item.company_name, reason: 'Could not save the schedule' }); continue }
-    await supabase.from('employer_lead_activities').insert({
-      lead_id: item.id, kind: 'note',
-      summary: `Email queued for ${item.local_time}: ${String(lead.draft_subject).trim().slice(0, 100)}`,
-      created_by: auth.profile.id,
+  // ── Preview ────────────────────────────────────────────────────────────────
+  if (body?.confirm !== true) {
+    const { data: leads, error: leadsErr } = await baseLeadQuery(supabase)
+      .order('created_at', { ascending: true }).limit(QUEUE_MAX_LEADS)
+    if (leadsErr) return c.json({ error: leadsErr.message }, 500)
+    const { eligible, skipped } = eligibleLeads(leads)
+    const { plan, unplaced } = planSlots({ leads: eligible, taken, perDay, horizonDays: MAX_SCHEDULE_DAYS })
+    return c.json({
+      confirmed: false, per_day: perDay,
+      plan: plan.map(p => ({
+        id: p.id, company_name: p.company_name, country: p.country,
+        send_at: new Date(p.sendAt).toISOString(), day: dhakaDateKey(p.sendAt),
+        local_time: `${describeLocal(p.sendAt, p.tz)} (${p.tz})`, dhaka_time: describeDhaka(p.sendAt),
+      })),
+      skipped: [...skipped, ...unplaced],
     })
-    scheduled += 1
   }
-  return c.json({ confirmed: true, per_day: perDay, scheduled, plan: items, skipped })
+
+  // ── Save one chunk ─────────────────────────────────────────────────────────
+  const items = (Array.isArray(body?.items) ? body.items : []).slice(0, QUEUE_APPLY_CHUNK)
+  const ids = items.map(i => String(i?.id ?? '')).filter(Boolean)
+  if (!ids.length) return c.json({ scheduled: 0, skipped: [] })
+  const { data: leads, error: leadsErr } = await baseLeadQuery(supabase).in('id', ids)
+  if (leadsErr) return c.json({ error: leadsErr.message }, 500)
+  const { eligible } = eligibleLeads(leads)
+  const byId = new Map(eligible.map(l => [l.id, l]))
+
+  const used = new Set(taken)
+  const dayCount = new Map()
+  for (const t of taken) dayCount.set(dhakaDateKey(t), (dayCount.get(dhakaDateKey(t)) ?? 0) + 1)
+
+  const skipped = []
+  const done = []
+  for (const item of items) {
+    const lead = byId.get(String(item?.id ?? ''))
+    const name = lead?.company_name ?? String(item?.id ?? '')
+    if (!lead) { skipped.push({ company_name: name, reason: 'No longer eligible to queue' }); continue }
+    const tz = timeZoneForCountry(lead.country)
+    const ms = Date.parse(item?.send_at)
+    const now = Date.now()
+    if (!tz || !Number.isFinite(ms) || ms < now + 5 * 60 * 1000 || ms > now + MAX_SCHEDULE_DAYS * 24 * 60 * 60 * 1000 || !isValidSlot(tz, ms)) {
+      skipped.push({ company_name: name, reason: 'That send time is not an allowed slot. Preview again.' }); continue
+    }
+    if (used.has(ms) || (dayCount.get(dhakaDateKey(ms)) ?? 0) >= perDay) {
+      skipped.push({ company_name: name, reason: 'That slot or day is already full. Preview again.' }); continue
+    }
+    const subject = String(lead.draft_subject).trim()
+    const { data: upd, error: updErr } = await supabase.from('employer_leads').update({
+      scheduled_send_at: new Date(ms).toISOString(), scheduled_subject: subject,
+      scheduled_body: String(lead.draft_body).trim(), scheduled_by: auth.profile.id,
+    }).eq('id', lead.id).is('scheduled_send_at', null).is('first_contacted_at', null).select('id')
+    if (updErr || !upd?.length) { skipped.push({ company_name: name, reason: 'Could not save the schedule' }); continue }
+    used.add(ms)
+    dayCount.set(dhakaDateKey(ms), (dayCount.get(dhakaDateKey(ms)) ?? 0) + 1)
+    done.push({ lead, ms, subject })
+  }
+  if (done.length) {
+    await supabase.from('employer_lead_activities').insert(done.map(({ lead, ms, subject }) => ({
+      lead_id: lead.id, kind: 'note',
+      summary: `Email queued for ${describeLocal(ms, timeZoneForCountry(lead.country))}: ${subject.slice(0, 100)}`,
+      created_by: auth.profile.id,
+    })))
+  }
+  return c.json({ confirmed: true, scheduled: done.length, skipped })
+})
+
+// ── POST /api/v1/leads/scheduled-list ─────────────────────────────────────────
+app.post('/scheduled-list', async (c) => {
+  const auth = await getOwner(c)
+  if (auth.error) return c.json({ error: auth.error }, auth.status)
+  const { data, error } = await getSupabase(c.env).from('employer_leads')
+    .select('id, company_name, country, scheduled_send_at, scheduled_subject')
+    .not('scheduled_send_at', 'is', null).order('scheduled_send_at', { ascending: true }).limit(2000)
+  if (error) return c.json({ error: error.message }, 500)
+  return c.json({
+    items: (data ?? []).map(r => {
+      const ms = Date.parse(r.scheduled_send_at)
+      const tz = timeZoneForCountry(r.country)
+      return {
+        id: r.id, company_name: r.company_name, country: r.country, subject: r.scheduled_subject,
+        send_at: r.scheduled_send_at, day: dhakaDateKey(ms),
+        local_time: tz ? `${describeLocal(ms, tz)} (${tz})` : '', dhaka_time: describeDhaka(ms),
+      }
+    }),
+  })
+})
+
+// ── POST /api/v1/leads/cancel-all-scheduled ───────────────────────────────────
+// Clears every email that has not been sent yet. Sent emails are not touched.
+app.post('/cancel-all-scheduled', async (c) => {
+  const auth = await getOwner(c)
+  if (auth.error) return c.json({ error: auth.error }, auth.status)
+  const supabase = getSupabase(c.env)
+  const { data, error } = await supabase.from('employer_leads')
+    .update({ scheduled_send_at: null, scheduled_subject: null, scheduled_body: null, scheduled_by: null })
+    .not('scheduled_send_at', 'is', null).select('id')
+  if (error) return c.json({ error: error.message }, 500)
+  if (data?.length) {
+    await supabase.from('employer_lead_activities').insert(data.map(r => ({
+      lead_id: r.id, kind: 'note', summary: 'Scheduled email cancelled (cancel all)', created_by: auth.profile.id,
+    })))
+  }
+  return c.json({ success: true, cancelled: data?.length ?? 0 })
 })
 
 // ── POST /api/v1/leads/auto-vet ───────────────────────────────────────────────
