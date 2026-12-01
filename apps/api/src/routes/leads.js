@@ -347,13 +347,13 @@ function validateEmailInput(subject, text) {
   return null
 }
 
-const LEAD_COLUMNS = 'id, company_name, country, contact_email, stage, vetting_status, registry_checked, address_type, do_not_contact, first_contacted_at, email_bounced'
+const LEAD_COLUMNS = 'id, company_name, country, contact_email, stage, vetting_status, registry_checked, auto_vetted, address_type, do_not_contact, first_contacted_at, email_bounced'
 
 function leadBlocker(lead) {
   if (lead.do_not_contact)              return { status: 409, error: 'This lead is marked do not contact' }
   if (lead.email_bounced)               return { status: 409, error: 'The last email to this address bounced. Correct the address first.' }
   if (lead.vetting_status !== 'passed') return { status: 409, error: 'Vetting must be marked passed before emailing' }
-  if (!lead.registry_checked)           return { status: 409, error: 'Tick "found in the official company registry" before emailing' }
+  if (!lead.registry_checked && !lead.auto_vetted) return { status: 409, error: 'Tick "found in the official company registry" or run auto-vetting before emailing' }
   if (lead.address_type !== 'commercial') return { status: 409, error: 'Address type must be commercial before emailing' }
   if (!lead.contact_email || !isValidEmail(lead.contact_email)) return { status: 400, error: 'This lead has no valid contact email' }
   return null
@@ -589,6 +589,101 @@ app.post('/queue-emails', async (c) => {
     scheduled += 1
   }
   return c.json({ confirmed: true, per_day: perDay, scheduled, plan: items, skipped })
+})
+
+// ── POST /api/v1/leads/auto-vet ───────────────────────────────────────────────
+// Looks at up to AUTO_VET_BATCH pending leads per call. A lead is passed when
+// its email is on a company domain (not a free-mail provider) and that domain
+// can receive mail. Everything else is left pending for the owner, with a note
+// saying why. The registry is NOT checked: registry_checked stays false and the
+// lead is marked auto_vetted. The page calls this repeatedly until remaining is 0.
+const AUTO_VET_BATCH = 15
+const AUTO_VET_NOTE = 'Auto-vet:'
+const FREE_MAIL = new Set([
+  'gmail.com', 'googlemail.com', 'icloud.com', 'me.com', 'mac.com', 'msn.com', 'live.com', 'aol.com',
+  'proton.me', 'protonmail.com', 'pm.me', 'mail.com', 'mail.ru', 'yandex.com', 'yandex.ru', 'bk.ru', 'inbox.ru', 'list.ru',
+  'abv.bg', 'mail.bg', 'wp.pl', 'o2.pl', 'interia.pl', 'onet.pl', 'onet.eu', 'op.pl', 'seznam.cz', 'centrum.cz', 'email.cz',
+  'azet.sk', 'zoznam.sk', 'post.sk', 'inbox.lv', 'inbox.lt', 'one.lv', 'mail.lv', 'online.lt', 'zoho.com',
+  'sapo.pt', 'iol.pt', 'libero.it', 'tiscali.it', 'virgilio.it', 'web.de', 't-online.de', 'freenet.de', 'orange.fr', 'free.fr',
+  'maltanet.net', 'go.com.mt', 'cytanet.com.cy', 'spidernet.com.cy', 'ukr.net', 'i.ua', 'bigmir.net', 'telenet.be',
+])
+const FREE_MAIL_PREFIXES = ['yahoo.', 'hotmail.', 'outlook.', 'live.', 'gmx.', 'rocketmail.', 'ymail.']
+
+function isFreeMail(domain) {
+  return FREE_MAIL.has(domain) || FREE_MAIL_PREFIXES.some(p => domain.startsWith(p))
+}
+
+// true: can receive mail. false: it cannot. null: could not tell, so leave it alone.
+async function domainReceivesMail(domain) {
+  const ask = async (type) => {
+    const r = await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(domain)}&type=${type}`, { headers: { accept: 'application/dns-json' } })
+    if (!r.ok) throw new Error(`DNS ${r.status}`)
+    return r.json()
+  }
+  try {
+    const mx = await ask('MX')
+    if (mx.Status === 3) return false
+    const mxAnswers = (mx.Answer ?? []).filter(a => a.type === 15)
+    if (mxAnswers.length) return !mxAnswers.every(a => /^\s*0\s+\.?\s*$/.test(String(a.data)))
+    if (mx.Status !== 0) return null
+    const a = await ask('A')
+    if (a.Status === 3) return false
+    if (a.Status !== 0) return null
+    return (a.Answer ?? []).some(x => x.type === 1)
+  } catch { return null }
+}
+
+app.post('/auto-vet', async (c) => {
+  const auth = await getOwner(c)
+  if (auth.error) return c.json({ error: auth.error }, auth.status)
+  const supabase = getSupabase(c.env)
+
+  // Only leads you have not touched: pending, no vetting note, not do-not-contact.
+  const pendingQuery = () => supabase.from('employer_leads')
+    .select('id, company_name, contact_email', { count: 'exact' })
+    .eq('vetting_status', 'pending').eq('do_not_contact', false).is('vetting_notes', null)
+  const { data: batch, error } = await pendingQuery().order('created_at', { ascending: true }).limit(AUTO_VET_BATCH)
+  if (error) return c.json({ error: error.message }, 500)
+
+  const passIds = []
+  const flagged = []                       // { id, company_name, reason }
+  const domainCache = new Map()
+  let unchecked = 0
+
+  for (const lead of batch ?? []) {
+    const email = String(lead.contact_email ?? '').trim().toLowerCase()
+    if (!email || !isValidEmail(email)) { flagged.push({ id: lead.id, company_name: lead.company_name, reason: 'no valid email, use WhatsApp or add one' }); continue }
+    const domain = email.split('@')[1]
+    if (isFreeMail(domain)) { flagged.push({ id: lead.id, company_name: lead.company_name, reason: `free-mail address (${domain}), check it yourself` }); continue }
+    if (!domainCache.has(domain)) domainCache.set(domain, await domainReceivesMail(domain))
+    const ok = domainCache.get(domain)
+    if (ok === null) { unchecked += 1; continue }
+    if (ok === false) { flagged.push({ id: lead.id, company_name: lead.company_name, reason: `${domain} cannot receive mail, check the address` }); continue }
+    passIds.push(lead.id)
+  }
+
+  if (passIds.length) {
+    const { error: passErr } = await supabase.from('employer_leads').update({
+      vetting_status: 'passed', address_type: 'commercial', auto_vetted: true,
+      vetting_notes: `${AUTO_VET_NOTE} company-domain email with a working mail server. The company registry was not checked.`,
+    }).in('id', passIds).eq('vetting_status', 'pending')
+    if (passErr) return c.json({ error: passErr.message }, 500)
+    await supabase.from('employer_lead_activities').insert(passIds.map(id => ({
+      lead_id: id, kind: 'vetting', summary: 'Auto-vetted: company-domain email, mail server found, registry not checked', created_by: auth.profile.id,
+    })))
+  }
+  const reasons = [...new Set(flagged.map(f => f.reason))]
+  for (const reason of reasons) {
+    await supabase.from('employer_leads')
+      .update({ vetting_notes: `${AUTO_VET_NOTE} left for you: ${reason}` })
+      .in('id', flagged.filter(f => f.reason === reason).map(f => f.id)).is('vetting_notes', null)
+  }
+
+  const { count: remaining } = await pendingQuery().limit(1)
+  return c.json({
+    passed: passIds.length, flagged: flagged.map(({ company_name, reason }) => ({ company_name, reason })),
+    unchecked, remaining: remaining ?? 0,
+  })
 })
 
 // ── Scheduled runner ──────────────────────────────────────────────────────────
