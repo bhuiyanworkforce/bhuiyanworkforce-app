@@ -318,43 +318,86 @@ AutoVetModal.propTypes = {
 }
 
 // ── Queue emails (bulk schedule for imported leads) ───────────────────────────
+// Groups items that carry a `day` (Dhaka date) into [{ day, items }] in order.
+function groupByDay(items) {
+  const groups = []
+  for (const it of items) {
+    const last = groups[groups.length - 1]
+    if (last && last.day === it.day) last.items.push(it)
+    else groups.push({ day: it.day, items: [it] })
+  }
+  return groups
+}
+
+function DayGroups({ items, renderRow }) {
+  return (
+    <div className="flex flex-col gap-2">
+      {groupByDay(items).map(g => (
+        <details key={g.day} className="bg-slate-900 border border-slate-800 rounded-xl">
+          <summary className="px-3 py-2 text-sm text-slate-200 cursor-pointer">
+            {new Date(`${g.day}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })}
+            <span className="text-slate-500"> · {g.items.length} email{g.items.length === 1 ? '' : 's'}</span>
+          </summary>
+          <ul className="px-3 pb-2 flex flex-col gap-2">{g.items.map(renderRow)}</ul>
+        </details>
+      ))}
+    </div>
+  )
+}
+
+DayGroups.propTypes = {
+  items: PropTypes.arrayOf(PropTypes.shape({ day: PropTypes.string.isRequired })).isRequired,
+  renderRow: PropTypes.func.isRequired,
+}
+
+const APPLY_CHUNK = 12
+
 function QueueEmailsModal({ onClose, onDone }) {
-  const [perDay, setPerDay] = useState(10)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [progress, setProgress] = useState(0)
   const [error, setError] = useState('')
   const [plan, setPlan] = useState([])
   const [skipped, setSkipped] = useState([])
   const [result, setResult] = useState(null)
   useEscape(onClose)
 
-  const loadPreview = useCallback(async (n) => {
-    setLoading(true)
-    setError('')
-    try {
-      const r = await callLeadsApi('/queue-emails', { per_day: n })
-      setPlan(r.plan ?? [])
-      setSkipped(r.skipped ?? [])
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setLoading(false)
-    }
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      try {
+        const r = await callLeadsApi('/queue-emails', {})
+        if (cancelled) return
+        setPlan(r.plan ?? [])
+        setSkipped(r.skipped ?? [])
+      } catch (err) {
+        if (!cancelled) setError(err.message)
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    })()
+    return () => { cancelled = true }
   }, [])
-
-  useEffect(() => { loadPreview(10) }, [loadPreview])
 
   async function confirm() {
     setSaving(true)
     setError('')
+    let scheduled = 0
+    const failed = []
     try {
-      const r = await callLeadsApi('/queue-emails', { per_day: perDay, confirm: true })
-      setResult(r)
-      onDone()
+      for (let i = 0; i < plan.length; i += APPLY_CHUNK) {
+        const chunk = plan.slice(i, i + APPLY_CHUNK).map(p => ({ id: p.id, send_at: p.send_at }))
+        const r = await callLeadsApi('/queue-emails', { confirm: true, items: chunk })
+        scheduled += r.scheduled
+        failed.push(...(r.skipped ?? []))
+        setProgress(Math.min(i + APPLY_CHUNK, plan.length))
+      }
+      setResult({ scheduled, failed })
     } catch (err) {
-      setError(err.message)
+      setError(`${err.message}. ${scheduled} were scheduled before it stopped.`)
     } finally {
       setSaving(false)
+      onDone()
     }
   }
 
@@ -369,40 +412,39 @@ function QueueEmailsModal({ onClose, onDone }) {
           {error && <p className="text-red-400 text-sm bg-red-500/10 px-4 py-2 rounded-xl">{error}</p>}
           {result ? (
             <>
-              <p className="text-emerald-400 text-sm bg-emerald-500/10 px-4 py-3 rounded-xl">{result.scheduled} email{result.scheduled === 1 ? '' : 's'} scheduled. They go out automatically. You can cancel any one from its lead.</p>
+              <p className="text-emerald-400 text-sm bg-emerald-500/10 px-4 py-3 rounded-xl">{result.scheduled} email{result.scheduled === 1 ? '' : 's'} scheduled. See them in the Scheduled tab. They go out automatically.</p>
+              {result.failed.length > 0 && (
+                <ul className="flex flex-col gap-1">
+                  {result.failed.map((f, i) => <li key={`${f.company_name}-${i}`} className="text-slate-500 text-xs"><span className="text-slate-300">{f.company_name}</span>: {f.reason}</li>)}
+                </ul>
+              )}
               <button type="button" onClick={onClose} className="w-full bg-slate-800 text-slate-200 py-3 rounded-xl font-bold text-sm">Done</button>
             </>
           ) : (
             <>
-              <p className="text-slate-500 text-xs">Queues the saved first email of every vetted lead that has not been contacted. Each goes out on a weekday (Monday to Thursday where the weekend includes Friday), 9 to 11 AM in the employer&apos;s own time zone, from partnerships@bhuiyanworkforce.com with the opt-out line. Nothing is saved until you confirm.</p>
-              <label className="flex flex-col gap-1">
-                <span className="text-xs text-slate-500 font-semibold">Most emails in any 24 hours (1 to 20)</span>
-                <input type="number" min={1} max={20} value={perDay}
-                  onChange={e => setPerDay(Math.max(1, Math.min(20, Number(e.target.value) || 1)))}
-                  onBlur={() => loadPreview(perDay)} className={inputClass} />
-              </label>
+              <p className="text-slate-500 text-xs">Queues the saved first email of every vetted lead that has not been contacted or scheduled. 20 a day at most, one at a time, 9:00 to 11:45 AM in each employer&apos;s own time zone, Monday to Friday (Sunday to Thursday where the weekend is Friday and Saturday). Countries take turns within each day. Nothing is saved until you confirm.</p>
               {loading ? <p className="text-slate-500 text-sm">Planning…</p> : (
                 <>
-                  <p className="text-slate-300 text-sm font-semibold">{plan.length} ready to schedule</p>
-                  <ul className="flex flex-col gap-2">
-                    {plan.map(p => (
-                      <li key={p.id} className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2">
-                        <p className="text-slate-200 text-sm">{p.company_name}</p>
-                        <p className="text-slate-500 text-xs">{p.local_time}</p>
-                      </li>
-                    ))}
-                  </ul>
+                  <p className="text-slate-300 text-sm font-semibold">{plan.length} ready to schedule{plan.length ? `, ${groupByDay(plan).length} working day${groupByDay(plan).length === 1 ? '' : 's'}` : ''}</p>
+                  <DayGroups items={plan} renderRow={p => (
+                    <li key={p.id}>
+                      <p className="text-slate-200 text-sm">{p.company_name} <span className="text-slate-500">· {p.country}</span></p>
+                      <p className="text-slate-500 text-xs">{p.local_time}</p>
+                      <p className="text-slate-600 text-xs">Dhaka: {p.dhaka_time}</p>
+                    </li>
+                  )} />
                   {skipped.length > 0 && (
                     <div className="flex flex-col gap-2">
                       <p className="text-amber-400 text-sm font-semibold">{skipped.length} not queued</p>
                       <ul className="flex flex-col gap-1">
-                        {skipped.map(s => <li key={s.id} className="text-slate-500 text-xs"><span className="text-slate-300">{s.company_name}</span>: {s.reason}</li>)}
+                        {skipped.slice(0, 60).map((x, i) => <li key={`${x.id ?? x.company_name}-${i}`} className="text-slate-500 text-xs"><span className="text-slate-300">{x.company_name}</span>: {x.reason}</li>)}
+                        {skipped.length > 60 && <li className="text-slate-500 text-xs">and {skipped.length - 60} more.</li>}
                       </ul>
                     </div>
                   )}
                   <button type="button" onClick={confirm} disabled={saving || plan.length === 0}
                     className="w-full bg-gradient-to-r from-emerald-500 to-teal-600 text-white py-3 rounded-xl font-bold text-sm disabled:opacity-50">
-                    {saving ? 'Scheduling…' : `Schedule ${plan.length} email${plan.length === 1 ? '' : 's'}`}
+                    {saving ? `Scheduling… ${progress} of ${plan.length}` : `Schedule ${plan.length} email${plan.length === 1 ? '' : 's'}`}
                   </button>
                 </>
               )}
@@ -418,6 +460,80 @@ QueueEmailsModal.propTypes = {
   onClose: PropTypes.func.isRequired,
   onDone: PropTypes.func.isRequired,
 }
+
+// ── Scheduled list ────────────────────────────────────────────────────────────
+function ScheduledList({ onChanged }) {
+  const [items, setItems] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const load = useCallback(async () => {
+    setError('')
+    try {
+      const r = await callLeadsApi('/scheduled-list', {})
+      setItems(r.items ?? [])
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => { load() }, [load])
+
+  async function cancelOne(id) {
+    setBusy(true)
+    try {
+      await callLeadsApi(`/${id}/cancel-scheduled-email`, {})
+      await load()
+      onChanged()
+    } catch (err) { setError(err.message) } finally { setBusy(false) }
+  }
+
+  async function cancelAll() {
+    if (!window.confirm(`Cancel all ${items.length} scheduled emails? Emails already sent are not affected.`)) return
+    setBusy(true)
+    try {
+      await callLeadsApi('/cancel-all-scheduled', {})
+      await load()
+      onChanged()
+    } catch (err) { setError(err.message) } finally { setBusy(false) }
+  }
+
+  if (loading) return <p className="text-slate-500 text-sm py-8 text-center">Loading…</p>
+  return (
+    <div className="flex flex-col gap-3">
+      {error && <p className="text-red-400 text-sm bg-red-500/10 px-4 py-2 rounded-xl">{error}</p>}
+      {items.length === 0 ? (
+        <div className="flex flex-col items-center py-12 text-slate-600 bg-slate-900 border border-slate-800 rounded-2xl">
+          <CalendarClock size={32} className="mb-3" />
+          <p className="text-sm">Nothing is scheduled</p>
+        </div>
+      ) : (
+        <>
+          <div className="flex items-center justify-between">
+            <p className="text-slate-300 text-sm font-semibold">{items.length} scheduled, in send order</p>
+            <button type="button" onClick={cancelAll} disabled={busy} className="text-xs font-bold text-red-300 bg-red-500/10 px-3 py-1.5 rounded-full disabled:opacity-50">Cancel all</button>
+          </div>
+          <DayGroups items={items} renderRow={it => (
+            <li key={it.id} className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-slate-200 text-sm truncate">{it.company_name} <span className="text-slate-500">· {it.country}</span></p>
+                <p className="text-slate-500 text-xs">{it.local_time}</p>
+                <p className="text-slate-600 text-xs">Dhaka: {it.dhaka_time}</p>
+              </div>
+              <button type="button" onClick={() => cancelOne(it.id)} disabled={busy} className="text-xs text-slate-400 bg-slate-800 px-2 py-0.5 rounded-full flex-none disabled:opacity-50">Cancel</button>
+            </li>
+          )} />
+        </>
+      )}
+    </div>
+  )
+}
+
+ScheduledList.propTypes = { onChanged: PropTypes.func.isRequired }
+
 
 // ── Email composer ─────────────────────────────────────────────────────────────
 // datetime-local wants "YYYY-MM-DDTHH:mm" in the device's own time zone.
@@ -920,6 +1036,7 @@ export default function EmployerLeads() {
   const callCount = leads.filter(isCallList).length
   const needsReview = l => l.vetting_status === 'pending' && !l.do_not_contact && !['won', 'lost'].includes(l.stage)
   const reviewCount = leads.filter(needsReview).length
+  const scheduledCount = leads.filter(l => l.scheduled_send_at).length
   const filtered = leads.filter(l =>
     (stageFilter === 'all' || (stageFilter === 'call_list' ? isCallList(l) : stageFilter === 'needs_review' ? needsReview(l) : l.stage === stageFilter)) &&
     (l.company_name?.toLowerCase().includes(q) || l.country?.toLowerCase().includes(q))
@@ -968,10 +1085,10 @@ export default function EmployerLeads() {
       </div>
 
       <div className="flex gap-2 overflow-x-auto pb-1">
-        {['all', 'call_list', 'needs_review', ...STAGES].map(s => (
+        {['all', 'call_list', 'needs_review', 'scheduled', ...STAGES].map(s => (
           <button key={s} type="button" onClick={() => setStageFilter(s)}
             className={`flex-none text-xs font-bold px-3 py-1.5 rounded-full capitalize border ${stageFilter === s ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/50' : 'bg-slate-900 text-slate-400 border-slate-800'}`}>
-            {s === 'call_list' ? `WhatsApp list (${callCount})` : s === 'needs_review' ? `Needs review (${reviewCount})` : s}
+            {s === 'call_list' ? `WhatsApp list (${callCount})` : s === 'needs_review' ? `Needs review (${reviewCount})` : s === 'scheduled' ? `Scheduled (${scheduledCount})` : s}
           </button>
         ))}
       </div>
@@ -982,6 +1099,8 @@ export default function EmployerLeads() {
           <p className="text-red-400 text-sm text-center">{error}</p>
           <button type="button" onClick={handleRefresh} className="bg-indigo-500 text-white font-bold px-5 py-2.5 rounded-xl text-sm">Retry</button>
         </div>
+      ) : stageFilter === 'scheduled' ? (
+        <ScheduledList onChanged={() => fetchLeads()} />
       ) : loading ? (
         <ListSkeleton rows={4} hasSearch={false} hasTabs={false} />
       ) : (
