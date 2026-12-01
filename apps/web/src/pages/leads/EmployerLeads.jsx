@@ -240,26 +240,141 @@ AddLeadModal.propTypes = {
   onSaved: PropTypes.func.isRequired,
 }
 
+// ── Queue emails (bulk schedule for imported leads) ───────────────────────────
+function QueueEmailsModal({ onClose, onDone }) {
+  const [perDay, setPerDay] = useState(10)
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [plan, setPlan] = useState([])
+  const [skipped, setSkipped] = useState([])
+  const [result, setResult] = useState(null)
+  useEscape(onClose)
+
+  const loadPreview = useCallback(async (n) => {
+    setLoading(true)
+    setError('')
+    try {
+      const r = await callLeadsApi('/queue-emails', { per_day: n })
+      setPlan(r.plan ?? [])
+      setSkipped(r.skipped ?? [])
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => { loadPreview(10) }, [loadPreview])
+
+  async function confirm() {
+    setSaving(true)
+    setError('')
+    try {
+      const r = await callLeadsApi('/queue-emails', { per_day: perDay, confirm: true })
+      setResult(r)
+      onDone()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-[60] bg-black/70 flex items-end justify-center">
+      <div role="dialog" aria-modal="true" aria-labelledby="queue-title" className="bg-[#0D1626] border border-slate-800 rounded-t-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto mb-16">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800 sticky top-0 bg-[#0D1626]">
+          <h2 id="queue-title" className="text-slate-100 font-bold text-lg">Queue emails</h2>
+          <button type="button" onClick={onClose} aria-label="Close"><X size={20} className="text-slate-400" /></button>
+        </div>
+        <div className="p-5 pb-10 flex flex-col gap-4">
+          {error && <p className="text-red-400 text-sm bg-red-500/10 px-4 py-2 rounded-xl">{error}</p>}
+          {result ? (
+            <>
+              <p className="text-emerald-400 text-sm bg-emerald-500/10 px-4 py-3 rounded-xl">{result.scheduled} email{result.scheduled === 1 ? '' : 's'} scheduled. They go out automatically. You can cancel any one from its lead.</p>
+              <button type="button" onClick={onClose} className="w-full bg-slate-800 text-slate-200 py-3 rounded-xl font-bold text-sm">Done</button>
+            </>
+          ) : (
+            <>
+              <p className="text-slate-500 text-xs">Queues the saved first email of every vetted lead that has not been contacted. Each goes out on a weekday (Monday to Thursday where the weekend includes Friday), 9 to 11 AM in the employer&apos;s own time zone, from partnerships@bhuiyanworkforce.com with the opt-out line. Nothing is saved until you confirm.</p>
+              <label className="flex flex-col gap-1">
+                <span className="text-xs text-slate-500 font-semibold">Most emails in any 24 hours (1 to 20)</span>
+                <input type="number" min={1} max={20} value={perDay}
+                  onChange={e => setPerDay(Math.max(1, Math.min(20, Number(e.target.value) || 1)))}
+                  onBlur={() => loadPreview(perDay)} className={inputClass} />
+              </label>
+              {loading ? <p className="text-slate-500 text-sm">Planning…</p> : (
+                <>
+                  <p className="text-slate-300 text-sm font-semibold">{plan.length} ready to schedule</p>
+                  <ul className="flex flex-col gap-2">
+                    {plan.map(p => (
+                      <li key={p.id} className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2">
+                        <p className="text-slate-200 text-sm">{p.company_name}</p>
+                        <p className="text-slate-500 text-xs">{p.local_time}</p>
+                      </li>
+                    ))}
+                  </ul>
+                  {skipped.length > 0 && (
+                    <div className="flex flex-col gap-2">
+                      <p className="text-amber-400 text-sm font-semibold">{skipped.length} not queued</p>
+                      <ul className="flex flex-col gap-1">
+                        {skipped.map(s => <li key={s.id} className="text-slate-500 text-xs"><span className="text-slate-300">{s.company_name}</span>: {s.reason}</li>)}
+                      </ul>
+                    </div>
+                  )}
+                  <button type="button" onClick={confirm} disabled={saving || plan.length === 0}
+                    className="w-full bg-gradient-to-r from-emerald-500 to-teal-600 text-white py-3 rounded-xl font-bold text-sm disabled:opacity-50">
+                    {saving ? 'Scheduling…' : `Schedule ${plan.length} email${plan.length === 1 ? '' : 's'}`}
+                  </button>
+                </>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+QueueEmailsModal.propTypes = {
+  onClose: PropTypes.func.isRequired,
+  onDone: PropTypes.func.isRequired,
+}
+
 // ── Email composer ─────────────────────────────────────────────────────────────
+// datetime-local wants "YYYY-MM-DDTHH:mm" in the device's own time zone.
+function toLocalInputValue(date) {
+  const pad = n => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
 function EmailModal({ lead, onClose, onSent }) {
   const initial = draftEmail(lead)
   const [subject, setSubject] = useState(initial.subject)
   const [body, setBody] = useState(initial.body)
   const [sending, setSending] = useState(false)
+  const [sendAt, setSendAt] = useState('')
   const [error, setError] = useState('')
   useEscape(onClose)
 
-  async function handleSend() {
+  const minSendAt = toLocalInputValue(new Date(Date.now() + 10 * 60 * 1000))
+
+  async function run(path, payload) {
     setSending(true)
     setError('')
     try {
-      await callLeadsApi(`/${lead.id}/send-email`, { subject, body })
+      await callLeadsApi(path, payload)
       onSent()
     } catch (err) {
       setError(err.message)
       setSending(false)
     }
   }
+
+  const handleSend = () => run(`/${lead.id}/send-email`, { subject, body })
+  const handleSchedule = () => run(`/${lead.id}/schedule-email`, { subject, body, send_at: new Date(sendAt).toISOString() })
+  const handleCancelSchedule = () => run(`/${lead.id}/cancel-scheduled-email`)
 
   return (
     <div className="fixed inset-0 z-[60] bg-black/70 flex items-end justify-center">
@@ -270,6 +385,12 @@ function EmailModal({ lead, onClose, onSent }) {
         </div>
         <div className="p-5 pb-10 flex flex-col gap-4">
           {error && <p className="text-red-400 text-sm bg-red-500/10 px-4 py-2 rounded-xl">{error}</p>}
+          {lead.scheduled_send_at && (
+            <div className="flex items-center justify-between gap-3 bg-amber-500/10 border border-amber-500/30 rounded-xl px-4 py-3">
+              <p className="text-amber-300 text-xs">An email to this lead is already scheduled for {new Date(lead.scheduled_send_at).toLocaleString()}. Scheduling again replaces it.</p>
+              <button type="button" onClick={handleCancelSchedule} disabled={sending} className="text-xs font-bold text-amber-300 underline shrink-0 disabled:opacity-50">Cancel it</button>
+            </div>
+          )}
           <p className="text-slate-500 text-xs">From partnerships@bhuiyanworkforce.com to {lead.contact_email}. {lead.first_contacted_at ? 'This is a short follow-up. ' : lead.draft_body ? 'This is the email saved with the lead. ' : ''}Read it once more before you send. An opt-out line is added automatically.</p>
           <label className="flex flex-col gap-1">
             <span className="text-xs text-slate-500 font-semibold">Subject</span>
@@ -281,8 +402,19 @@ function EmailModal({ lead, onClose, onSent }) {
           </label>
           <button type="button" onClick={handleSend} disabled={sending || !subject.trim() || !body.trim()}
             className="w-full bg-gradient-to-r from-emerald-500 to-teal-600 text-white py-3 rounded-xl font-bold text-sm disabled:opacity-50">
-            {sending ? 'Sending…' : 'Send email'}
+            {sending ? 'Working…' : 'Send now'}
           </button>
+          <div className="border-t border-slate-800 pt-4 flex flex-col gap-2">
+            <label className="flex flex-col gap-1">
+              <span className="text-xs text-slate-500 font-semibold">Or send later (your device&apos;s time)</span>
+              <input type="datetime-local" value={sendAt} min={minSendAt} onChange={e => setSendAt(e.target.value)} className={inputClass} />
+            </label>
+            <p className="text-slate-500 text-xs">Tip: 9 to 11 AM in the employer&apos;s own time zone on a working day is usually a good window. The send is checked again at that time and cancelled if the lead has replied or opted out.</p>
+            <button type="button" onClick={handleSchedule} disabled={sending || !sendAt || !subject.trim() || !body.trim()}
+              className="w-full border border-emerald-500/50 text-emerald-300 py-3 rounded-xl font-bold text-sm disabled:opacity-50">
+              Schedule email
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -298,6 +430,7 @@ EmailModal.propTypes = {
     country: PropTypes.string,
     draft_subject: PropTypes.string,
     draft_body: PropTypes.string,
+    scheduled_send_at: PropTypes.string,
     first_contacted_at: PropTypes.string,
   }).isRequired,
   onClose: PropTypes.func.isRequired,
@@ -613,6 +746,7 @@ LeadDetail.propTypes = {
     first_contacted_at: PropTypes.string,
     draft_subject: PropTypes.string,
     draft_body: PropTypes.string,
+    scheduled_send_at: PropTypes.string,
   }).isRequired,
   onClose: PropTypes.func.isRequired,
   onChanged: PropTypes.func.isRequired,
@@ -630,6 +764,7 @@ export default function EmployerLeads() {
   const [inboxMsg, setInboxMsg] = useState('')
   const [showAdd, setShowAdd] = useState(false)
   const [showImport, setShowImport] = useState(false)
+  const [showQueue, setShowQueue] = useState(false)
   const [selectedId, setSelectedId] = useState(null)
   const [confirmDelete, setConfirmDelete] = useState(null)
 
@@ -710,6 +845,9 @@ export default function EmployerLeads() {
           </button>
           <button type="button" onClick={handleCheckInbox} disabled={checking} aria-label="Check inbox for replies" className="p-2 rounded-xl bg-slate-800 text-slate-400 disabled:opacity-50">
             <Inbox size={16} className={checking ? 'animate-pulse' : ''} />
+          </button>
+          <button type="button" onClick={() => setShowQueue(true)} aria-label="Queue emails" className="p-2 rounded-xl bg-slate-800 text-slate-400">
+            <CalendarClock size={16} />
           </button>
           <button type="button" onClick={() => setShowImport(true)} aria-label="Import leads" className="p-2 rounded-xl bg-slate-800 text-slate-400">
             <Upload size={16} />
@@ -794,6 +932,7 @@ export default function EmployerLeads() {
       )}
 
       {showAdd && <AddLeadModal onClose={() => setShowAdd(false)} onSaved={() => { setShowAdd(false); fetchLeads() }} />}
+      {showQueue && <QueueEmailsModal onClose={() => setShowQueue(false)} onDone={() => fetchLeads()} />}
       {showImport && <ImportLeadsModal onClose={() => setShowImport(false)} onImported={() => fetchLeads()} />}
       {selected && <LeadDetail lead={selected} onClose={() => setSelectedId(null)} onChanged={handleChanged} />}
     </div>
