@@ -895,6 +895,21 @@ export default function EmployerLeads() {
     fetchLeads()
   }
 
+  async function quickVet(lead, decision) {
+    const patch = decision === 'pass'
+      ? { vetting_status: 'passed', address_type: 'commercial', registry_checked: true, ...(['new', 'researching'].includes(lead.stage) ? { stage: 'vetted' } : {}) }
+      : { vetting_status: 'hold' }
+    const { data, error: err } = await supabase.from('employer_leads').update(patch).eq('id', lead.id).select().maybeSingle()
+    if (err || !data) { alert(err?.message ?? 'Update was not saved'); return }
+    handleChanged(data)
+    const { data: { session } } = await supabase.auth.getSession()
+    await supabase.from('employer_lead_activities').insert({
+      lead_id: lead.id, kind: 'vetting',
+      summary: decision === 'pass' ? 'Vetting passed by owner after review' : 'Vetting set to hold after review',
+      created_by: session?.user?.id ?? null,
+    })
+  }
+
   function handleChanged(updated) {
     setLeads(prev => prev.map(l => (l.id === updated.id ? updated : l)))
   }
@@ -903,8 +918,10 @@ export default function EmployerLeads() {
   const q = search.toLowerCase()
   const isCallList = l => (!l.contact_email || l.email_bounced) && !!l.contact_phone && !l.do_not_contact && !['won', 'lost'].includes(l.stage)
   const callCount = leads.filter(isCallList).length
+  const needsReview = l => l.vetting_status === 'pending' && !l.do_not_contact && !['won', 'lost'].includes(l.stage)
+  const reviewCount = leads.filter(needsReview).length
   const filtered = leads.filter(l =>
-    (stageFilter === 'all' || (stageFilter === 'call_list' ? isCallList(l) : l.stage === stageFilter)) &&
+    (stageFilter === 'all' || (stageFilter === 'call_list' ? isCallList(l) : stageFilter === 'needs_review' ? needsReview(l) : l.stage === stageFilter)) &&
     (l.company_name?.toLowerCase().includes(q) || l.country?.toLowerCase().includes(q))
   )
   const dueCount = leads.filter(l => l.next_follow_up && l.next_follow_up <= today && !['won', 'lost'].includes(l.stage)).length
@@ -951,10 +968,10 @@ export default function EmployerLeads() {
       </div>
 
       <div className="flex gap-2 overflow-x-auto pb-1">
-        {['all', 'call_list', ...STAGES].map(s => (
+        {['all', 'call_list', 'needs_review', ...STAGES].map(s => (
           <button key={s} type="button" onClick={() => setStageFilter(s)}
             className={`flex-none text-xs font-bold px-3 py-1.5 rounded-full capitalize border ${stageFilter === s ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/50' : 'bg-slate-900 text-slate-400 border-slate-800'}`}>
-            {s === 'call_list' ? `WhatsApp list (${callCount})` : s}
+            {s === 'call_list' ? `WhatsApp list (${callCount})` : s === 'needs_review' ? `Needs review (${reviewCount})` : s}
           </button>
         ))}
       </div>
@@ -992,10 +1009,19 @@ export default function EmployerLeads() {
                           {due ? ' · follow-up due' : ''}
                           {l.email_bounced ? ' · email bounced' : ''}
                         </p>
+                        {stageFilter === 'needs_review' && l.vetting_notes && (
+                          <p className="text-amber-400/80 text-xs truncate">{l.vetting_notes.replace(/^Auto-vet:\s*(left for you:\s*)?/, '')}</p>
+                        )}
                       </div>
                       <span className={`text-xs font-bold px-2 py-1 rounded-full capitalize flex-none ${style.bg} ${style.text}`}>{l.stage}</span>
                       <ChevronRight size={16} className="text-slate-600 flex-none" />
                     </button>
+                    {stageFilter === 'needs_review' && (
+                      <div className="flex flex-col gap-1 flex-none">
+                        <button type="button" onClick={() => quickVet(l, 'pass')} className="text-xs bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded-full font-semibold">Pass</button>
+                        <button type="button" onClick={() => quickVet(l, 'hold')} className="text-xs bg-slate-800 text-slate-300 px-2 py-0.5 rounded-full font-semibold">Hold</button>
+                      </div>
+                    )}
                     {confirmDelete === l.id ? (
                       <div className="flex flex-col items-end gap-1 flex-none">
                         <button type="button" onClick={() => handleDelete(l.id)} className="text-xs bg-red-500/20 text-red-400 px-2 py-0.5 rounded-full font-semibold">Delete</button>
