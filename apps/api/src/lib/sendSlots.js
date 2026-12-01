@@ -1,7 +1,9 @@
 // ── Send-slot planner ─────────────────────────────────────────────────────────
-// Picks a send time for each queued lead: Monday to Friday (Monday to Thursday
-// where the weekend includes Friday), 09:00 to 10:45 in the employer's own time zone, one email per 15-minute slot, and never more
-// than `perDay` emails in any rolling 24 hours (the same window the sender uses).
+// Picks a send time for each queued lead:
+//   * 09:00 to 11:45 in the employer's own time zone, on a 15-minute grid
+//   * Monday to Friday (Sunday to Thursday where the weekend is Friday and Saturday)
+//   * at most `perDay` emails per Dhaka calendar day, never two at the same instant
+//   * countries take turns, so a day mixes countries instead of finishing one first
 // Pure functions, no I/O, so the plan can be previewed before anything is saved.
 
 // One business time zone per country (the capital or main business hub where a
@@ -39,10 +41,10 @@ const COUNTRY_TZ = {
   australia: 'Australia/Sydney', 'new zealand': 'Pacific/Auckland',
 }
 
-// Where the weekend includes Friday, a Friday send lands on a day off, so those
-// countries get Monday to Thursday. Everyone else gets Monday to Friday.
-const FRIDAY_OFF_TZ = new Set([
-  'Asia/Riyadh', 'Asia/Qatar', 'Asia/Kuwait', 'Asia/Muscat', 'Asia/Bahrain', 'Asia/Dubai',
+// Where the weekend is Friday and Saturday, the working week is Sunday to Thursday.
+// The UAE moved to a Saturday and Sunday weekend in 2022, so it is not in this list.
+const FRI_SAT_WEEKEND_TZ = new Set([
+  'Asia/Riyadh', 'Asia/Qatar', 'Asia/Kuwait', 'Asia/Muscat', 'Asia/Bahrain',
   'Asia/Amman', 'Asia/Baghdad', 'Asia/Jerusalem', 'Africa/Cairo', 'Africa/Tripoli', 'Indian/Maldives',
 ])
 
@@ -56,7 +58,7 @@ export function timeZoneForCountry(country) {
 }
 
 export function sendDaysFor(tz) {
-  return FRIDAY_OFF_TZ.has(tz) ? new Set([1, 2, 3, 4]) : new Set([1, 2, 3, 4, 5])
+  return FRI_SAT_WEEKEND_TZ.has(tz) ? new Set([0, 1, 2, 3, 4]) : new Set([1, 2, 3, 4, 5])
 }
 
 const formatters = new Map()
@@ -90,77 +92,99 @@ export function localToUtc(y, m, d, h, mi, tz) {
   return t
 }
 
-const SLOT_MINUTES = [0, 15, 30, 45, 60, 75, 90, 105]   // 09:00 to 10:45 local
+const SLOT_MINUTES = [0, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165]   // 09:00 to 11:45 local
 const DAY_MS = 24 * 60 * 60 * 1000
+const DHAKA_OFFSET_MS = 6 * 60 * 60 * 1000
 
-function candidateSlots(tz, nowMs, horizonDays) {
-  const start = nowMs + 15 * 60 * 1000
-  const today = localParts(nowMs, tz)
-  const days = sendDaysFor(tz)
-  const out = []
-  for (let i = 0; i <= horizonDays + 1; i++) {
-    const dt = new Date(Date.UTC(today.y, today.m - 1, today.d + i))
-    if (!days.has(dt.getUTCDay())) continue
-    for (const add of SLOT_MINUTES) {
-      const t = localToUtc(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate(), 9, add, tz)
-      if (t >= start && t <= nowMs + horizonDays * DAY_MS) out.push(t)
+export const dhakaDateKey = ms => new Date(ms + DHAKA_OFFSET_MS).toISOString().slice(0, 10)
+export const dhakaDayStartMs = ms => Date.parse(`${dhakaDateKey(ms)}T00:00:00Z`) - DHAKA_OFFSET_MS
+
+// Is `ms` exactly one of the allowed send moments for this time zone?
+export function isValidSlot(tz, ms) {
+  const p = localParts(ms, tz)
+  const dow = new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay()
+  const sinceNine = p.h * 60 + p.mi - 9 * 60
+  return p.s === 0 && sinceNine >= 0 && sinceNine <= 165 && p.mi % 15 === 0 && sendDaysFor(tz).has(dow)
+}
+
+/**
+ * leads:  [{ id, company_name, country }] in the order they should be scheduled
+ * taken:  UTC ms of emails already sent today or already scheduled
+ * returns { plan: [{ id, company_name, country, tz, sendAt (ms) }] sorted by time,
+ *           unplaced: [{ id, company_name, reason }] }
+ */
+export function planSlots({ leads, taken = [], nowMs = Date.now(), perDay = 20, horizonDays = 60 }) {
+  const used = new Set(taken)
+  const dayCount = new Map()
+  for (const t of taken) dayCount.set(dhakaDateKey(t), (dayCount.get(dhakaDateKey(t)) ?? 0) + 1)
+
+  const plan = []
+  const unplaced = []
+  const queues = new Map()          // country -> { tz, leads }
+  for (const lead of leads) {
+    const tz = timeZoneForCountry(lead.country)
+    if (!tz) { unplaced.push({ id: lead.id, company_name: lead.company_name, reason: `No time zone known for country "${lead.country ?? ''}". Add it to COUNTRY_TZ or schedule this one by hand.` }); continue }
+    const key = normalizeCountry(lead.country)
+    if (!queues.has(key)) queues.set(key, { tz, leads: [] })
+    queues.get(key).leads.push(lead)
+  }
+
+  const order = [...queues.keys()]
+  const startMs = nowMs + 15 * 60 * 1000
+  const endMs = nowMs + horizonDays * DAY_MS
+  const todayStart = Date.parse(`${dhakaDateKey(nowMs)}T00:00:00Z`)
+  let rotate = 0
+
+  for (let dayOff = 0; dayOff <= horizonDays + 1; dayOff++) {
+    if (!order.some(k => queues.get(k).leads.length)) break
+    const base = new Date(todayStart + dayOff * DAY_MS)
+    const y = base.getUTCFullYear(), m = base.getUTCMonth() + 1, d = base.getUTCDate(), dow = base.getUTCDay()
+
+    const open = new Map()
+    for (const k of order) {
+      const q = queues.get(k)
+      if (!q.leads.length || !sendDaysFor(q.tz).has(dow)) continue
+      open.set(k, SLOT_MINUTES.map(add => localToUtc(y, m, d, 9, add, q.tz)).filter(t => t >= startMs && t <= endMs))
+    }
+
+    let progressed = true
+    while (progressed) {
+      progressed = false
+      for (let n = 0; n < order.length; n++) {
+        const k = order[(rotate + n) % order.length]
+        const slots = open.get(k)
+        const q = queues.get(k)
+        if (!slots || !q.leads.length) continue
+        const idx = slots.findIndex(t => !used.has(t) && (dayCount.get(dhakaDateKey(t)) ?? 0) < perDay)
+        if (idx < 0) { open.delete(k); continue }
+        const t = slots.splice(idx, 1)[0]
+        const lead = q.leads.shift()
+        used.add(t)
+        dayCount.set(dhakaDateKey(t), (dayCount.get(dhakaDateKey(t)) ?? 0) + 1)
+        plan.push({ id: lead.id, company_name: lead.company_name, country: lead.country, tz: q.tz, sendAt: t })
+        progressed = true
+      }
+      rotate = (rotate + 1) % Math.max(order.length, 1)
     }
   }
-  return out
-}
 
-// True when no rolling 24h window ends on an item with more than `perDay` items.
-function withinDailyCap(sortedMs, perDay) {
-  let lo = 0
-  for (let hi = 0; hi < sortedMs.length; hi++) {
-    while (sortedMs[hi] - sortedMs[lo] >= DAY_MS) lo++
-    if (hi - lo + 1 > perDay) return false
+  for (const k of order) {
+    for (const lead of queues.get(k).leads) {
+      unplaced.push({ id: lead.id, company_name: lead.company_name, reason: `No free slot in the next ${horizonDays} days at ${perDay} a day.` })
+    }
   }
-  return true
+  plan.sort((a, b) => a.sendAt - b.sendAt)
+  return { plan, unplaced }
 }
 
-function insertSorted(arr, v) {
-  const copy = arr.slice()
-  let i = copy.length
-  while (i > 0 && copy[i - 1] > v) i--
-  copy.splice(i, 0, v)
-  return copy
+export function describeDhaka(utcMs) {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Dhaka', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(new Date(utcMs))
 }
 
 export function describeLocal(utcMs, tz) {
   return new Intl.DateTimeFormat('en-GB', {
     timeZone: tz, weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).format(new Date(utcMs))
-}
-
-/**
- * leads:    [{ id, company_name, country }] in the order they should be scheduled
- * taken:    UTC ms of emails already sent in the last 24h or already scheduled
- * returns:  { plan: [{ id, company_name, country, tz, sendAt (ms) }], unplaced: [{ id, company_name, reason }] }
- */
-export function planSlots({ leads, taken = [], nowMs = Date.now(), perDay = 10, horizonDays = 30 }) {
-  let all = taken.slice().sort((a, b) => a - b)
-  const used = new Set(all)
-  const plan = []
-  const unplaced = []
-  const slotCache = new Map()
-
-  for (const lead of leads) {
-    const tz = timeZoneForCountry(lead.country)
-    if (!tz) { unplaced.push({ id: lead.id, company_name: lead.company_name, reason: `No time zone known for country "${lead.country ?? ''}". Add it to COUNTRY_TZ or schedule this one by hand.` }); continue }
-    if (!slotCache.has(tz)) slotCache.set(tz, candidateSlots(tz, nowMs, horizonDays))
-    let chosen = null
-    for (const t of slotCache.get(tz)) {
-      if (used.has(t)) continue
-      const next = insertSorted(all, t)
-      if (!withinDailyCap(next, perDay)) continue
-      chosen = t
-      all = next
-      used.add(t)
-      break
-    }
-    if (chosen == null) { unplaced.push({ id: lead.id, company_name: lead.company_name, reason: `No free slot in the next ${horizonDays} days at ${perDay} a day.` }); continue }
-    plan.push({ id: lead.id, company_name: lead.company_name, country: lead.country, tz, sendAt: chosen })
-  }
-  return { plan, unplaced }
 }
