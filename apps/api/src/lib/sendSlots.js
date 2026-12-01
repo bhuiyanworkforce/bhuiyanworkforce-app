@@ -34,7 +34,7 @@ const COUNTRY_TZ = {
   'hong kong': 'Asia/Hong_Kong', maldives: 'Indian/Maldives', 'sri lanka': 'Asia/Colombo',
   cambodia: 'Asia/Phnom_Penh', vietnam: 'Asia/Ho_Chi_Minh', thailand: 'Asia/Bangkok',
   philippines: 'Asia/Manila', indonesia: 'Asia/Jakarta', kazakhstan: 'Asia/Almaty',
-  mauritius: 'Indian/Mauritius', 'south africa': 'Africa/Johannesburg',
+  mauritius: 'Indian/Mauritius', seychelles: 'Indian/Mahe', 'south africa': 'Africa/Johannesburg',
   canada: 'America/Toronto', 'united states': 'America/New_York', usa: 'America/New_York', us: 'America/New_York',
   australia: 'Australia/Sydney', 'new zealand': 'Pacific/Auckland',
 }
@@ -43,7 +43,7 @@ const COUNTRY_TZ = {
 // countries get Monday to Thursday. Everyone else gets Monday to Friday.
 const FRIDAY_OFF_TZ = new Set([
   'Asia/Riyadh', 'Asia/Qatar', 'Asia/Kuwait', 'Asia/Muscat', 'Asia/Bahrain', 'Asia/Dubai',
-  'Asia/Amman', 'Asia/Baghdad', 'Asia/Jerusalem', 'Africa/Cairo', 'Africa/Tripoli',
+  'Asia/Amman', 'Asia/Baghdad', 'Asia/Jerusalem', 'Africa/Cairo', 'Africa/Tripoli', 'Indian/Maldives',
 ])
 
 function normalizeCountry(country) {
