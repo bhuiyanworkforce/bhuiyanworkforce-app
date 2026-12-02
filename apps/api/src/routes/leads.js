@@ -681,7 +681,7 @@ app.post('/cancel-all-scheduled', async (c) => {
 // can receive mail. Everything else is left pending for the owner, with a note
 // saying why. The registry is NOT checked: registry_checked stays false and the
 // lead is marked auto_vetted. The page calls this repeatedly until remaining is 0.
-const AUTO_VET_BATCH = 15
+const AUTO_VET_BATCH = 10
 const AUTO_VET_NOTE = 'Auto-vet:'
 const FREE_MAIL = new Set([
   'gmail.com', 'googlemail.com', 'icloud.com', 'me.com', 'mac.com', 'msn.com', 'live.com', 'aol.com',
@@ -731,16 +731,20 @@ app.post('/auto-vet', async (c) => {
 
   const passIds = []
   const flagged = []                       // { id, company_name, reason }
-  const domainCache = new Map()
   let unchecked = 0
 
-  for (const lead of batch ?? []) {
+  // Look up each company domain once, all at the same time.
+  const parsed = (batch ?? []).map(lead => {
     const email = String(lead.contact_email ?? '').trim().toLowerCase()
-    if (!email || !isValidEmail(email)) { flagged.push({ id: lead.id, company_name: lead.company_name, reason: 'no valid email, use WhatsApp or add one' }); continue }
-    const domain = email.split('@')[1]
+    return { lead, domain: email && isValidEmail(email) ? email.split('@')[1] : null }
+  })
+  const lookups = [...new Set(parsed.filter(p => p.domain && !isFreeMail(p.domain)).map(p => p.domain))]
+  const results = new Map(await Promise.all(lookups.map(async d => [d, await domainReceivesMail(d)])))
+
+  for (const { lead, domain } of parsed) {
+    if (!domain) { flagged.push({ id: lead.id, company_name: lead.company_name, reason: 'no valid email, use WhatsApp or add one' }); continue }
     if (isFreeMail(domain)) { flagged.push({ id: lead.id, company_name: lead.company_name, reason: `free-mail address (${domain}), check it yourself` }); continue }
-    if (!domainCache.has(domain)) domainCache.set(domain, await domainReceivesMail(domain))
-    const ok = domainCache.get(domain)
+    const ok = results.get(domain)
     if (ok === null) { unchecked += 1; continue }
     if (ok === false) { flagged.push({ id: lead.id, company_name: lead.company_name, reason: `${domain} cannot receive mail, check the address` }); continue }
     passIds.push(lead.id)
