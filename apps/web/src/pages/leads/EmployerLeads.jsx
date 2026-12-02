@@ -338,6 +338,47 @@ AutoVetModal.propTypes = {
   onDone: PropTypes.func.isRequired,
 }
 
+// ── Email preview ─────────────────────────────────────────────────────────────
+function EmailPreviewModal({ leadId, title, onClose }) {
+  const [data, setData] = useState(null)
+  const [error, setError] = useState('')
+  useEscape(onClose)
+  useEffect(() => {
+    let cancelled = false
+    callLeadsApi(`/${leadId}/email-preview`, {}, { retries: 2 })
+      .then(r => { if (!cancelled) setData(r) })
+      .catch(err => { if (!cancelled) setError(friendlyError(err)) })
+    return () => { cancelled = true }
+  }, [leadId])
+  return (
+    <div className="fixed inset-0 z-[70] bg-black/70 flex items-end justify-center">
+      <div role="dialog" aria-modal="true" aria-labelledby="preview-title" className="bg-[#0D1626] border border-slate-800 rounded-t-2xl w-full max-w-lg max-h-[85vh] overflow-y-auto mb-16">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800 sticky top-0 bg-[#0D1626]">
+          <h2 id="preview-title" className="text-slate-100 font-bold text-base truncate">{title}</h2>
+          <button type="button" onClick={onClose} aria-label="Close"><X size={20} className="text-slate-400" /></button>
+        </div>
+        <div className="p-5 pb-10 flex flex-col gap-3">
+          {error && <p className="text-red-400 text-sm bg-red-500/10 px-4 py-2 rounded-xl">{error}</p>}
+          {!data && !error && <p className="text-slate-500 text-sm">Loading…</p>}
+          {data && (
+            <>
+              <p className="text-slate-500 text-xs">To: <span className="text-slate-300">{data.to}</span></p>
+              <p className="text-slate-500 text-xs">Subject: <span className="text-slate-200 font-semibold">{data.subject}</span></p>
+              <pre className="whitespace-pre-wrap break-words text-slate-300 text-sm font-sans bg-slate-900 border border-slate-800 rounded-xl p-3">{data.body}</pre>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+EmailPreviewModal.propTypes = {
+  leadId: PropTypes.string.isRequired,
+  title: PropTypes.string.isRequired,
+  onClose: PropTypes.func.isRequired,
+}
+
 // ── Queue emails (bulk schedule for imported leads) ───────────────────────────
 // Groups items that carry a `day` (Dhaka date) into [{ day, items }] in order.
 function groupByDay(items) {
@@ -381,6 +422,7 @@ function QueueEmailsModal({ onClose, onDone }) {
   const [plan, setPlan] = useState([])
   const [skipped, setSkipped] = useState([])
   const [result, setResult] = useState(null)
+  const [previewing, setPreviewing] = useState(null)
   useEscape(onClose)
 
   useEffect(() => {
@@ -452,6 +494,7 @@ function QueueEmailsModal({ onClose, onDone }) {
                       <p className="text-slate-200 text-sm">{p.company_name} <span className="text-slate-500">· {p.country}</span></p>
                       <p className="text-slate-500 text-xs">{p.local_time}</p>
                       <p className="text-slate-600 text-xs">Dhaka: {p.dhaka_time}</p>
+                      <button type="button" onClick={() => setPreviewing(p)} className="text-xs text-indigo-300 underline">Preview email</button>
                     </li>
                   )} />
                   {skipped.length > 0 && (
@@ -473,6 +516,7 @@ function QueueEmailsModal({ onClose, onDone }) {
           )}
         </div>
       </div>
+      {previewing && <EmailPreviewModal leadId={previewing.id} title={previewing.company_name} onClose={() => setPreviewing(null)} />}
     </div>
   )
 }
@@ -488,12 +532,17 @@ function ScheduledList({ onChanged }) {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [paused, setPaused] = useState([])
+  const [failed, setFailed] = useState([])
+  const [previewing, setPreviewing] = useState(null)
 
   const load = useCallback(async () => {
     setError('')
     try {
       const r = await callLeadsApi('/scheduled-list', {}, { retries: 2 })
       setItems(r.items ?? [])
+      setPaused(r.paused ?? [])
+      setFailed(r.failed ?? [])
     } catch (err) {
       setError(friendlyError(err))
     } finally {
@@ -526,6 +575,24 @@ function ScheduledList({ onChanged }) {
   return (
     <div className="flex flex-col gap-3">
       {error && <p className="text-red-400 text-sm bg-red-500/10 px-4 py-2 rounded-xl">{error}</p>}
+      {paused.length > 0 && (
+        <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl px-4 py-3 flex flex-col gap-1">
+          <p className="text-amber-300 text-sm font-semibold">Sending paused for {paused.map(p => `${p.country} (${p.count} bounces)`).join(', ')}</p>
+          <p className="text-amber-200/70 text-xs">Other countries keep sending. It lifts by itself once the bounced addresses are corrected or a week passes. Check that country&apos;s file for a bad batch.</p>
+        </div>
+      )}
+      {failed.length > 0 && (
+        <div className="bg-red-500/10 border border-red-500/30 rounded-xl px-4 py-3 flex flex-col gap-2">
+          <p className="text-red-300 text-sm font-semibold">{failed.length} scheduled email{failed.length === 1 ? '' : 's'} not sent</p>
+          <ul className="flex flex-col gap-1">
+            {failed.slice(0, 30).map(f => (
+              <li key={f.id} className="text-xs text-slate-400"><span className="text-slate-200">{f.company_name}</span> · {f.country}: {f.reason}</li>
+            ))}
+            {failed.length > 30 && <li className="text-xs text-slate-500">and {failed.length - 30} more.</li>}
+          </ul>
+          <p className="text-slate-500 text-xs">Fix the reason, then queue them again. A lead leaves this list once it is emailed or rescheduled.</p>
+        </div>
+      )}
       {items.length === 0 ? (
         <div className="flex flex-col items-center py-12 text-slate-600 bg-slate-900 border border-slate-800 rounded-2xl">
           <CalendarClock size={32} className="mb-3" />
@@ -543,12 +610,14 @@ function ScheduledList({ onChanged }) {
                 <p className="text-slate-200 text-sm truncate">{it.company_name} <span className="text-slate-500">· {it.country}</span></p>
                 <p className="text-slate-500 text-xs">{it.local_time}</p>
                 <p className="text-slate-600 text-xs">Dhaka: {it.dhaka_time}</p>
+                <button type="button" onClick={() => setPreviewing(it)} className="text-xs text-indigo-300 underline">Preview email</button>
               </div>
               <button type="button" onClick={() => cancelOne(it.id)} disabled={busy} className="text-xs text-slate-400 bg-slate-800 px-2 py-0.5 rounded-full flex-none disabled:opacity-50">Cancel</button>
             </li>
           )} />
         </>
       )}
+      {previewing && <EmailPreviewModal leadId={previewing.id} title={previewing.company_name} onClose={() => setPreviewing(null)} />}
     </div>
   )
 }
@@ -982,6 +1051,7 @@ export default function EmployerLeads() {
   const [showImport, setShowImport] = useState(false)
   const [showQueue, setShowQueue] = useState(false)
   const [showVet, setShowVet] = useState(false)
+  const [alertCount, setAlertCount] = useState(0)
   const [selectedId, setSelectedId] = useState(null)
   const [confirmDelete, setConfirmDelete] = useState(null)
 
@@ -1066,6 +1136,14 @@ export default function EmployerLeads() {
   const needsReview = l => l.vetting_status === 'pending' && !l.do_not_contact && !['won', 'lost'].includes(l.stage)
   const reviewCount = leads.filter(needsReview).length
   const scheduledCount = leads.filter(l => l.scheduled_send_at).length
+  // Failed sends and paused countries, shown as a warning on the Scheduled tab.
+  useEffect(() => {
+    let cancelled = false
+    callLeadsApi('/scheduled-list', { summary: true }, { retries: 1 })
+      .then(r => { if (!cancelled) setAlertCount((r.failed?.length ?? 0) + (r.paused?.length ?? 0)) })
+      .catch(() => { /* a missing warning is better than an error banner */ })
+    return () => { cancelled = true }
+  }, [leads])
   // Leads that auto-vetting flagged but that were then passed by hand and not yet emailed.
   const flaggedPassed = l => l.vetting_status === 'passed' && /^Auto-vet: left for you/.test(l.vetting_notes ?? '') && !l.first_contacted_at && !l.do_not_contact
   const flaggedCount = leads.filter(flaggedPassed).length
@@ -1122,7 +1200,7 @@ export default function EmployerLeads() {
         {['all', 'call_list', 'needs_review', 'flagged_passed', 'held', 'scheduled', ...STAGES].map(s => (
           <button key={s} type="button" onClick={() => setStageFilter(s)}
             className={`flex-none text-xs font-bold px-3 py-1.5 rounded-full capitalize border ${stageFilter === s ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/50' : 'bg-slate-900 text-slate-400 border-slate-800'}`}>
-            {s === 'call_list' ? `WhatsApp list (${callCount})` : s === 'needs_review' ? `Needs review (${reviewCount})` : s === 'flagged_passed' ? `Passed after flag (${flaggedCount})` : s === 'held' ? `Held (${heldCount})` : s === 'scheduled' ? `Scheduled (${scheduledCount})` : s}
+            {s === 'call_list' ? `WhatsApp list (${callCount})` : s === 'needs_review' ? `Needs review (${reviewCount})` : s === 'flagged_passed' ? `Passed after flag (${flaggedCount})` : s === 'held' ? `Held (${heldCount})` : s === 'scheduled' ? `Scheduled (${scheduledCount})${alertCount > 0 ? ` ⚠ ${alertCount}` : ''}` : s}
           </button>
         ))}
       </div>
