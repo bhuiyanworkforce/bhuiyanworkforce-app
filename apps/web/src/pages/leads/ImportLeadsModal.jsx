@@ -107,12 +107,14 @@ export default function ImportLeadsModal({ onClose, onImported }) {
   const seen = new Set()
   const classified = (rows ?? []).map(r => {
     if (!r.company_name) return { r, status: 'skip', reason: 'no company name' }
-    const source_url = r.source_url || clean(defaultSource)
-    if (!source_url) return { r, status: 'skip', reason: 'no source' }
     const country = r.country || clean(defaultCountry)
     const key = keyOf(r.company_name, country)
+    // Duplicates are checked first, so a company you already added is reported as a
+    // duplicate even when this file gives it no source.
     if (existing.has(key)) return { r, status: 'dup', reason: 'already in leads or employers' }
     if (seen.has(key)) return { r, status: 'dup', reason: 'repeated in this file' }
+    const source_url = r.source_url || clean(defaultSource)
+    if (!source_url) return { r, status: 'skip', reason: 'no source' }
     seen.add(key)
     return { r: { ...r, source_url, country }, status: 'new', reason: '' }
   })

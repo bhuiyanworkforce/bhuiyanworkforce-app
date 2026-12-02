@@ -48,14 +48,35 @@ function useEscape(onClose) {
   }, [onClose])
 }
 
-async function callLeadsApi(path, body) {
+// Plain-language text for the errors a slow mobile connection produces.
+function friendlyError(err) {
+  const msg = String(err?.message ?? err ?? '')
+  if (err?.name === 'AbortError' || /abort/i.test(msg)) return 'The connection is slow and the request timed out. Check whether it saved, then try again.'
+  if (/failed to fetch|networkerror|load failed|network request failed/i.test(msg)) return 'Could not reach the server. Check your connection and try again.'
+  return msg
+}
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+// retries: extra attempts when the network drops. Only use it for calls that are
+// safe to repeat (previews, lists, auto-vetting).
+async function callLeadsApi(path, body, { retries = 0 } = {}) {
   const { data: { session } } = await supabase.auth.getSession()
   if (!session?.access_token) throw new Error('Your session has expired. Please log in again.')
-  const res = await fetch(`${API_BASE}/api/v1/leads${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
-    body: JSON.stringify(body ?? {}),
-  })
+  let res
+  for (let attempt = 0; ; attempt++) {
+    try {
+      res = await fetch(`${API_BASE}/api/v1/leads${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify(body ?? {}),
+      })
+      break
+    } catch (err) {
+      if (attempt >= retries) throw new Error(friendlyError(err))
+      await sleep(1500 * (attempt + 1))
+    }
+  }
   let data = {}
   try { data = await res.json() } catch { /* empty body */ }
   if (!res.ok) throw new Error(data?.error ?? `Request failed (${res.status})`)
@@ -258,7 +279,7 @@ function AutoVetModal({ onClose, onDone }) {
     let u = 0
     try {
       for (let round = 0; round < 60; round++) {
-        const r = await callLeadsApi('/auto-vet', {})
+        const r = await callLeadsApi('/auto-vet', {}, { retries: 3 })
         p += r.passed
         f.push(...r.flagged)
         u += r.unchecked
@@ -268,7 +289,7 @@ function AutoVetModal({ onClose, onDone }) {
       setFinished(true)
       onDone()
     } catch (err) {
-      setError(err.message)
+      setError(friendlyError(err))
     } finally {
       setRunning(false)
     }
@@ -366,12 +387,12 @@ function QueueEmailsModal({ onClose, onDone }) {
     let cancelled = false
     ;(async () => {
       try {
-        const r = await callLeadsApi('/queue-emails', {})
+        const r = await callLeadsApi('/queue-emails', {}, { retries: 3 })
         if (cancelled) return
         setPlan(r.plan ?? [])
         setSkipped(r.skipped ?? [])
       } catch (err) {
-        if (!cancelled) setError(err.message)
+        if (!cancelled) setError(friendlyError(err))
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -471,10 +492,10 @@ function ScheduledList({ onChanged }) {
   const load = useCallback(async () => {
     setError('')
     try {
-      const r = await callLeadsApi('/scheduled-list', {})
+      const r = await callLeadsApi('/scheduled-list', {}, { retries: 2 })
       setItems(r.items ?? [])
     } catch (err) {
-      setError(err.message)
+      setError(friendlyError(err))
     } finally {
       setLoading(false)
     }
@@ -488,7 +509,7 @@ function ScheduledList({ onChanged }) {
       await callLeadsApi(`/${id}/cancel-scheduled-email`, {})
       await load()
       onChanged()
-    } catch (err) { setError(err.message) } finally { setBusy(false) }
+    } catch (err) { setError(friendlyError(err)) } finally { setBusy(false) }
   }
 
   async function cancelAll() {
@@ -498,7 +519,7 @@ function ScheduledList({ onChanged }) {
       await callLeadsApi('/cancel-all-scheduled', {})
       await load()
       onChanged()
-    } catch (err) { setError(err.message) } finally { setBusy(false) }
+    } catch (err) { setError(friendlyError(err)) } finally { setBusy(false) }
   }
 
   if (loading) return <p className="text-slate-500 text-sm py-8 text-center">Loading…</p>
@@ -560,7 +581,7 @@ function EmailModal({ lead, onClose, onSent }) {
       await callLeadsApi(path, payload)
       onSent()
     } catch (err) {
-      setError(err.message)
+      setError(friendlyError(err))
       setSending(false)
     }
   }
@@ -665,7 +686,7 @@ function LeadDetail({ lead, onClose, onChanged }) {
     setError('')
     const { data, error: err } = await supabase
       .from('employer_leads').update(patch).eq('id', lead.id).select().maybeSingle()
-    if (err || !data) { setError(err?.message ?? 'Update was not saved'); return }
+    if (err || !data) { setError(err ? friendlyError(err) : 'Update was not saved'); return }
     onChanged(data)
     if (activity) logActivity(activity.kind, activity.summary)
   }
@@ -687,7 +708,7 @@ function LeadDetail({ lead, onClose, onChanged }) {
       if (data) onChanged(data)
       loadActivities()
     } catch (err) {
-      setError(err.message)
+      setError(friendlyError(err))
     } finally {
       setBusy(false)
     }
