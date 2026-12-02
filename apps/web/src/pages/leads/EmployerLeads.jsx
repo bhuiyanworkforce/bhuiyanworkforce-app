@@ -1037,6 +1037,8 @@ export default function EmployerLeads() {
     let patch
     if (decision === 'pass') {
       patch = { vetting_status: 'passed', address_type: 'commercial', registry_checked: true, ...(['new', 'researching'].includes(lead.stage) ? { stage: 'vetted' } : {}) }
+    } else if (decision === 'unhold') {
+      patch = { vetting_status: 'pending' }   // back to Needs review
     } else if (decision === 'keep') {
       patch = { vetting_notes: 'Checked by owner after the auto-vet flag' }
     } else {
@@ -1048,7 +1050,7 @@ export default function EmployerLeads() {
     const { data: { session } } = await supabase.auth.getSession()
     await supabase.from('employer_lead_activities').insert({
       lead_id: lead.id, kind: 'vetting',
-      summary: decision === 'pass' ? 'Vetting passed by owner after review' : decision === 'keep' ? 'Kept as passed after the auto-vet flag' : 'Vetting set to hold after review',
+      summary: decision === 'pass' ? 'Vetting passed by owner after review' : decision === 'keep' ? 'Kept as passed after the auto-vet flag' : decision === 'unhold' ? 'Moved from hold back to review' : 'Vetting set to hold after review',
       created_by: session?.user?.id ?? null,
     })
   }
@@ -1067,8 +1069,10 @@ export default function EmployerLeads() {
   // Leads that auto-vetting flagged but that were then passed by hand and not yet emailed.
   const flaggedPassed = l => l.vetting_status === 'passed' && /^Auto-vet: left for you/.test(l.vetting_notes ?? '') && !l.first_contacted_at && !l.do_not_contact
   const flaggedCount = leads.filter(flaggedPassed).length
+  const isHeld = l => l.vetting_status === 'hold' && !['won', 'lost'].includes(l.stage)
+  const heldCount = leads.filter(isHeld).length
   const filtered = leads.filter(l =>
-    (stageFilter === 'all' || (stageFilter === 'call_list' ? isCallList(l) : stageFilter === 'needs_review' ? needsReview(l) : stageFilter === 'flagged_passed' ? flaggedPassed(l) : l.stage === stageFilter)) &&
+    (stageFilter === 'all' || (stageFilter === 'call_list' ? isCallList(l) : stageFilter === 'needs_review' ? needsReview(l) : stageFilter === 'flagged_passed' ? flaggedPassed(l) : stageFilter === 'held' ? isHeld(l) : l.stage === stageFilter)) &&
     (l.company_name?.toLowerCase().includes(q) || l.country?.toLowerCase().includes(q))
   )
   const dueCount = leads.filter(l => l.next_follow_up && l.next_follow_up <= today && !['won', 'lost'].includes(l.stage)).length
@@ -1115,10 +1119,10 @@ export default function EmployerLeads() {
       </div>
 
       <div className="flex gap-2 overflow-x-auto pb-1">
-        {['all', 'call_list', 'needs_review', 'flagged_passed', 'scheduled', ...STAGES].map(s => (
+        {['all', 'call_list', 'needs_review', 'flagged_passed', 'held', 'scheduled', ...STAGES].map(s => (
           <button key={s} type="button" onClick={() => setStageFilter(s)}
             className={`flex-none text-xs font-bold px-3 py-1.5 rounded-full capitalize border ${stageFilter === s ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/50' : 'bg-slate-900 text-slate-400 border-slate-800'}`}>
-            {s === 'call_list' ? `WhatsApp list (${callCount})` : s === 'needs_review' ? `Needs review (${reviewCount})` : s === 'flagged_passed' ? `Passed after flag (${flaggedCount})` : s === 'scheduled' ? `Scheduled (${scheduledCount})` : s}
+            {s === 'call_list' ? `WhatsApp list (${callCount})` : s === 'needs_review' ? `Needs review (${reviewCount})` : s === 'flagged_passed' ? `Passed after flag (${flaggedCount})` : s === 'held' ? `Held (${heldCount})` : s === 'scheduled' ? `Scheduled (${scheduledCount})` : s}
           </button>
         ))}
       </div>
@@ -1158,13 +1162,19 @@ export default function EmployerLeads() {
                           {due ? ' · follow-up due' : ''}
                           {l.email_bounced ? ' · email bounced' : ''}
                         </p>
-                        {(stageFilter === 'needs_review' || stageFilter === 'flagged_passed') && l.vetting_notes && (
+                        {(stageFilter === 'needs_review' || stageFilter === 'flagged_passed' || stageFilter === 'held') && l.vetting_notes && (
                           <p className="text-amber-400/80 text-xs truncate">{l.vetting_notes.replace(/^Auto-vet:\s*(left for you:\s*)?/, '')}</p>
                         )}
                       </div>
                       <span className={`text-xs font-bold px-2 py-1 rounded-full capitalize flex-none ${style.bg} ${style.text}`}>{l.stage}</span>
                       <ChevronRight size={16} className="text-slate-600 flex-none" />
                     </button>
+                    {stageFilter === 'held' && (
+                      <div className="flex flex-col gap-1 flex-none">
+                        <button type="button" onClick={() => quickVet(l, 'pass')} className="text-xs bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded-full font-semibold">Pass</button>
+                        <button type="button" onClick={() => quickVet(l, 'unhold')} className="text-xs bg-slate-800 text-slate-300 px-2 py-0.5 rounded-full font-semibold">Review</button>
+                      </div>
+                    )}
                     {stageFilter === 'flagged_passed' && (
                       <div className="flex flex-col gap-1 flex-none">
                         <button type="button" onClick={() => quickVet(l, 'hold')} className="text-xs bg-red-500/20 text-red-300 px-2 py-0.5 rounded-full font-semibold">Hold</button>
