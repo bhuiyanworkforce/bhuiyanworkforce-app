@@ -29,15 +29,20 @@ const FETCH_TIMEOUT_MS = 6_000
 // Storage uploads (passport scans, documents, avatars) legitimately take much
 // longer than a 6s API call on 3G/4G — aborting them at 6s made uploads fail.
 const UPLOAD_TIMEOUT_MS = 120_000
+// Saves (insert/update/delete) get longer than reads, so a slow connection does not
+// cancel a save halfway. Login and token refresh keep the short limit.
+const WRITE_TIMEOUT_MS = 20_000
 
 function fetchWithTimeout(url, options = {}) {
   const controller = new AbortController()
 
   const isStorage = String(url).includes('/storage/v1/')
+  const method = String(options.method ?? 'GET').toUpperCase()
+  const isWrite = String(url).includes('/rest/v1/') && method !== 'GET' && method !== 'HEAD'
   const timer = setTimeout(() => {
     controller.abort()
     console.warn('[supabase] Request timed out:', url)
-  }, isStorage ? UPLOAD_TIMEOUT_MS : FETCH_TIMEOUT_MS)
+  }, isStorage ? UPLOAD_TIMEOUT_MS : isWrite ? WRITE_TIMEOUT_MS : FETCH_TIMEOUT_MS)
 
   const existingSignal = options.signal
   if (existingSignal) {
