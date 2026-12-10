@@ -1,7 +1,8 @@
 import { Hono } from 'hono'
 import { createClient } from '@supabase/supabase-js'
 import { escHtml, isValidEmail } from '../lib/emailUtils.js'
-import { planSlots, describeLocal, describeDhaka, dhakaDateKey, dhakaDayStartMs, isValidSlot, timeZoneForCountry } from '../lib/sendSlots.js'
+import { planSlots, describeLocal, describeDhaka, dhakaDateKey, dhakaDayStartMs, isValidSlot, timeZoneForCountry, localParts, sendDaysFor } from '../lib/sendSlots.js'
+import { buildFollowUp } from '../lib/followUpDraft.js'
 import { looksLikeRefusal, normalizeForMatch, optOutFooter, ALL_FOOTERS } from '../lib/optOut.js'
 
 // Owner-only employer lead actions that need the service role:
@@ -15,13 +16,16 @@ import { looksLikeRefusal, normalizeForMatch, optOutFooter, ALL_FOOTERS } from '
 const app = new Hono()
 
 const MAX_EMAILS_PER_DAY  = 20   // across all leads, per Dhaka calendar day; LEADS_DAILY_EMAIL_LIMIT can only lower it
-const MAX_EMAILS_PER_LEAD = 3    // first contact plus two follow-ups
+const MAX_AUTO_FOLLOW_UPS_PER_DAY = 20   // automatic follow-ups have their own daily budget, counted separately
+const AUTO_SUMMARY_PREFIX = 'Auto follow-up sent:'
+// One first email and ONE follow-up, then nothing more to that address, ever (any lead, manual or automatic).
+const MAX_EMAILS_PER_ADDRESS = 2
 const SUBJECT_MAX = 150
 const BODY_MAX    = 5000
 const FOLLOW_UP_DAYS = 7
 const SENDER_ADDRESS = 'partnerships@bhuiyanworkforce.com'
 const MAX_SCHEDULE_DAYS = 60        // how far ahead an email can be scheduled
-const MAX_SCHEDULED_PER_RUN = 2     // per 15-minute run, keeps each run inside the Worker's call limit
+const MAX_SCHEDULED_PER_RUN = 2     // per run, keeps each run inside the Worker's call limit
 const STALE_SCHEDULE_HOURS = 24     // never send a scheduled email that is this late
 
 app.onError((err, c) => {
@@ -308,7 +312,7 @@ export async function runInboxCheck(env) {
       if (Number.isFinite(received) && received < Date.parse(hit.first_contacted_at)) continue
       if (!hit.email_bounced) {
         await supabase.from('employer_leads')
-          .update({ email_bounced: true, email_bounced_at: new Date().toISOString() }).eq('id', hit.id)
+          .update({ email_bounced: true, email_bounced_at: new Date().toISOString(), next_follow_up: null }).eq('id', hit.id)
         hit.email_bounced = true
       }
       await supabase.from('employer_lead_activities').insert({
@@ -339,12 +343,12 @@ export async function runInboxCheck(env) {
     out.newReplies += 1
 
     if (['new', 'researching', 'vetted', 'contacted'].includes(lead.stage)) {
-      await supabase.from('employer_leads').update({ stage: 'replied' }).eq('id', lead.id)
+      await supabase.from('employer_leads').update({ stage: 'replied', next_follow_up: null }).eq('id', lead.id)
       lead.stage = 'replied'
     }
 
     if (!lead.do_not_contact && looksLikeOptOut(subject, summaryText)) {
-      await supabase.from('employer_leads').update({ do_not_contact: true }).eq('id', lead.id)
+      await supabase.from('employer_leads').update({ do_not_contact: true, next_follow_up: null }).eq('id', lead.id)
       await supabase.from('employer_lead_activities').insert({
         lead_id: lead.id, kind: 'note', summary: `Their reply looks like an opt-out, marked do not contact. Please read it. [${id}]`,
       })
@@ -388,7 +392,11 @@ function leadBlocker(lead) {
   return null
 }
 
-async function sendLeadEmail(env, supabase, leadId, subject, text, actorId) {
+function autoDailyCap(env) {
+  return Math.min(Number(env.AUTO_FOLLOW_UP_DAILY_LIMIT) || MAX_AUTO_FOLLOW_UPS_PER_DAY, MAX_AUTO_FOLLOW_UPS_PER_DAY)
+}
+
+async function sendLeadEmail(env, supabase, leadId, subject, text, actorId, opts = {}) {
   const bad = validateEmailInput(subject, text)
   if (bad) return { status: 400, error: bad }
   if (!zohoConfigured(env)) return { status: 500, error: 'Zoho Mail is not configured on the server yet' }
@@ -403,21 +411,34 @@ async function sendLeadEmail(env, supabase, leadId, subject, text, actorId) {
 
   // Caps. Both are counted from the activity log so they survive restarts.
   const since = new Date(dhakaDayStartMs(Date.now())).toISOString()   // start of today in Dhaka
-  const [{ count: sentToday, error: dayErr }, { count: sentToLead, error: leadCountErr }] = await Promise.all([
-    supabase.from('employer_lead_activities')
-      .select('id', { count: 'exact', head: true })
-      .eq('kind', 'email_sent').gte('created_at', since),
-    supabase.from('employer_lead_activities')
-      .select('id', { count: 'exact', head: true })
-      .eq('kind', 'email_sent').eq('lead_id', lead.id),
+  const addr = String(lead.contact_email ?? '').trim()
+  const [{ count: sentToday, error: dayErr }, { data: sameAddress, error: addrErr }] = await Promise.all([
+    // Automatic follow-ups are counted in their own daily budget, so they never use up the
+    // owner's budget for first emails, and the other way round.
+    (() => {
+      const q = supabase.from('employer_lead_activities')
+        .select('id', { count: 'exact', head: true })
+        .eq('kind', 'email_sent').gte('created_at', since)
+      return opts.auto ? q.like('summary', `${AUTO_SUMMARY_PREFIX}%`) : q.not('summary', 'like', `${AUTO_SUMMARY_PREFIX}%`)
+    })(),
+    // Every lead record that uses this same address, so a duplicate lead cannot be a way around the cap.
+    supabase.from('employer_leads').select('id').ilike('contact_email', addr.replace(/[\\%_]/g, c => `\\${c}`)),
   ])
-  if (dayErr || leadCountErr) return { status: 500, error: 'Could not check send limits' }
-  const dailyLimit = Math.min(Number(env.LEADS_DAILY_EMAIL_LIMIT) || MAX_EMAILS_PER_DAY, MAX_EMAILS_PER_DAY)
+  if (dayErr || addrErr) return { status: 500, error: 'Could not check send limits' }
+  const dailyLimit = opts.auto
+    ? autoDailyCap(env)
+    : Math.min(Number(env.LEADS_DAILY_EMAIL_LIMIT) || MAX_EMAILS_PER_DAY, MAX_EMAILS_PER_DAY)
   if ((sentToday ?? 0) >= dailyLimit) {
-    return { status: 429, error: `Daily limit of ${dailyLimit} emails reached. Try again tomorrow.`, dailyLimitHit: true }
+    return { status: 429, error: `Daily limit of ${dailyLimit} ${opts.auto ? 'automatic follow-ups' : 'emails'} reached. Try again tomorrow.`, dailyLimitHit: true }
   }
-  if ((sentToLead ?? 0) >= MAX_EMAILS_PER_LEAD) {
-    return { status: 429, error: `Already sent ${MAX_EMAILS_PER_LEAD} emails to this lead. Pick up the phone or let it rest.` }
+  const sameIds = new Set((sameAddress ?? []).map(r => r.id))
+  sameIds.add(lead.id)
+  const { count: sentToAddress, error: cntErr } = await supabase.from('employer_lead_activities')
+    .select('id', { count: 'exact', head: true })
+    .eq('kind', 'email_sent').in('lead_id', [...sameIds])
+  if (cntErr) return { status: 500, error: 'Could not check send limits' }
+  if ((sentToAddress ?? 0) >= MAX_EMAILS_PER_ADDRESS) {
+    return { status: 429, error: `Already sent ${MAX_EMAILS_PER_ADDRESS} emails to this address (the first email and one follow-up). No further emails will be sent to it. Use WhatsApp or a phone call instead.` }
   }
 
   const fullText = `${text}\n\n${optOutFooter(lead.country, text)}`
@@ -433,17 +454,26 @@ async function sendLeadEmail(env, supabase, leadId, subject, text, actorId) {
   const now = new Date().toISOString()
   const advance = ['new', 'researching', 'vetted'].includes(lead.stage)
   const followUp = new Date(Date.now() + FOLLOW_UP_DAYS * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
-  const setFollowUp = !['won', 'lost'].includes(lead.stage)
+  const sequenceDone = (sentToAddress ?? 0) + 1 >= MAX_EMAILS_PER_ADDRESS
+  const setFollowUp = !['won', 'lost'].includes(lead.stage) && !sequenceDone
 
   const { error: actErr } = await supabase.from('employer_lead_activities').insert({
-    lead_id: lead.id, kind: 'email_sent', summary: `Email sent: ${subject}`, created_by: actorId,
+    lead_id: lead.id, kind: 'email_sent', summary: `${opts.auto ? AUTO_SUMMARY_PREFIX : 'Email sent:'} ${subject}`, body: text, created_by: actorId,
   })
   const { error: updErr } = await supabase.from('employer_leads').update({
     last_contacted_at: now,
     first_contacted_at: lead.first_contacted_at ?? now,
     ...(advance ? { stage: 'contacted' } : {}),
     ...(setFollowUp ? { next_follow_up: followUp } : {}),
+    ...(sequenceDone ? { next_follow_up: null } : {}),
   }).eq('id', lead.id)
+
+  if (sequenceDone) {
+    await supabase.from('employer_lead_activities').insert({
+      lead_id: lead.id, kind: 'note',
+      summary: 'Follow-up sent. This was the last email: no further emails will be sent to this address.',
+    })
+  }
 
   // The email already went out, so a logging failure is reported but not fatal.
   if (actErr || updErr) {
@@ -581,7 +611,7 @@ function dailyCap(env) {
 async function takenInstants(supabase) {
   const dayStartIso = new Date(dhakaDayStartMs(Date.now())).toISOString()
   const [sentRes, schedRes] = await Promise.all([
-    supabase.from('employer_lead_activities').select('created_at').eq('kind', 'email_sent').gte('created_at', dayStartIso),
+    supabase.from('employer_lead_activities').select('created_at').eq('kind', 'email_sent').not('summary', 'like', `${AUTO_SUMMARY_PREFIX}%`).gte('created_at', dayStartIso),
     supabase.from('employer_leads').select('scheduled_send_at').not('scheduled_send_at', 'is', null).limit(5000),
   ])
   if (sentRes.error || schedRes.error) return null
@@ -956,6 +986,253 @@ export async function runScheduledSends(env) {
     out.failed += 1
   }
   return out
+}
+
+// ── Automatic follow-up (one per address, ever) ───────────────────────────────
+// Modes, set by the API variable AUTO_FOLLOW_UP:
+//   "off" (default)  nothing happens
+//   "dry"            writes the exact follow-up it WOULD send as a note on the lead, sends nothing
+//   "on"             sends
+// It sends at most ONE follow-up per lead, in the language of the first email that was actually
+// sent, between 12:00 and 17:00 on a working day in the lead's own country. Up to 20 a day, counted
+// separately from first emails. After the follow-up no further email is ever sent to that address.
+// Everything sendLeadEmail enforces still applies: vetting, do-not-contact, bounces, the opt-out footer.
+const AUTO_FOLLOW_UP_MIN_DAYS = 5      // never auto-send sooner than this after the last contact
+const AUTO_FOLLOW_UP_PER_RUN_DEFAULT = 2   // about 14 calls per lead, so 2 stays inside the free plan's 50-call limit
+const MAX_AUTO_ATTEMPTS = 3
+const LOCAL_SEND_FROM_HOUR = 12        // local time, inclusive
+const LOCAL_SEND_TO_HOUR = 17          // local time, exclusive
+
+// Countries where prior consent is required even for business email (Poland art. 398 PKE, Romania
+// Law 506/2004 art. 12, Greece Law 3471/2006 art. 11, and the generally consent-based regimes of
+// Germany, Austria, Italy, Spain, Czechia and Saudi Arabia). Automatic follow-ups to these countries
+// only go to leads with "consent on record" ticked. Override with AUTO_FOLLOW_UP_CONSENT_COUNTRIES
+// (comma separated; an empty value switches the gate off).
+const DEFAULT_CONSENT_COUNTRIES = ['poland', 'romania', 'greece', 'germany', 'austria', 'italy', 'spain', 'czech republic', 'czechia', 'saudi arabia']
+
+function consentCountries(env) {
+  if (env.AUTO_FOLLOW_UP_CONSENT_COUNTRIES !== undefined) {
+    return new Set(String(env.AUTO_FOLLOW_UP_CONSENT_COUNTRIES).split(',').map(countryKey).filter(Boolean))
+  }
+  return new Set(DEFAULT_CONSENT_COUNTRIES)
+}
+
+function autoMode(env) {
+  const m = String(env.AUTO_FOLLOW_UP ?? '').trim().toLowerCase()
+  return m === 'on' || m === 'dry' ? m : 'off'
+}
+
+function localWindowOpen(tz, nowMs = Date.now()) {
+  const p = localParts(nowMs, tz)
+  if (p.h < LOCAL_SEND_FROM_HOUR || p.h >= LOCAL_SEND_TO_HOUR) return false
+  const dow = new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay()
+  return sendDaysFor(tz).has(dow)
+}
+
+async function loadDueFollowUps(supabase) {
+  const today = new Date().toISOString().slice(0, 10)
+  const { data, error } = await supabase
+    .from('employer_leads')
+    .select('id, company_name, country, contact_name, draft_subject, draft_body, next_follow_up, last_contacted_at, auto_follow_up_attempts, consent_on_record')
+    .eq('stage', 'contacted')
+    .eq('do_not_contact', false)
+    .eq('email_bounced', false)
+    .eq('auto_follow_up_off', false)
+    .is('scheduled_send_at', null)
+    .not('first_contacted_at', 'is', null)
+    .not('next_follow_up', 'is', null)
+    .lte('next_follow_up', today)
+    .order('next_follow_up', { ascending: true })
+    .limit(80)
+  return { rows: data ?? [], error }
+}
+
+// Leads that are due AND allowed AND whose local time is inside the send window right now.
+function readyNow(rows, env, out) {
+  const needConsent = consentCountries(env)
+  const ready = []
+  for (const row of rows) {
+    if (needConsent.has(countryKey(row.country)) && !row.consent_on_record) { out.consentRequired += 1; continue }
+    const tz = timeZoneForCountry(row.country)
+    if (!tz) { out.noTimezone += 1; continue }
+    if (!localWindowOpen(tz)) continue
+    if (row.last_contacted_at && Date.now() - Date.parse(row.last_contacted_at) < AUTO_FOLLOW_UP_MIN_DAYS * 24 * 60 * 60 * 1000) {
+      out.skipped += 1; continue
+    }
+    ready.push(row)
+  }
+  return ready
+}
+
+// Called by the cron at minutes 7, 12 and 17 of every hour, right after the hourly inbox check.
+// Each cron run is its own Worker invocation with its own 50-call budget on the free plan, so this
+// does NOT run the inbox check itself. Most runs end after one database query.
+export async function runAutoFollowUps(env) {
+  const out = { sent: 0, skipped: 0, failed: 0, waiting: 0, noTimezone: 0, consentRequired: 0, dryRun: 0 }
+  const mode = autoMode(env)
+  if (mode === 'off') return { ...out, off: true }
+  const dry = mode === 'dry'
+  if (!dry && !zohoConfigured(env)) return { ...out, error: 'Zoho Mail is not configured on the server yet' }
+
+  const supabase = getSupabase(env)
+  const note = (lead_id, summary) =>
+    supabase.from('employer_lead_activities').insert({ lead_id, kind: 'note', summary })
+
+  const { rows, error } = await loadDueFollowUps(supabase)
+  if (error) return { ...out, error: error.message }
+  let ready = readyNow(rows, env, out)
+  if (ready.length === 0) return out
+
+  // Budget left today (Dhaka day). Dry runs send nothing, so they use none.
+  let remaining = 10
+  if (!dry) {
+    const since = new Date(dhakaDayStartMs(Date.now())).toISOString()
+    const { count: sentToday, error: cntErr } = await supabase.from('employer_lead_activities')
+      .select('id', { count: 'exact', head: true })
+      .eq('kind', 'email_sent').like('summary', `${AUTO_SUMMARY_PREFIX}%`).gte('created_at', since)
+    if (cntErr) return { ...out, error: cntErr.message }
+    remaining = autoDailyCap(env) - (sentToday ?? 0)
+    if (remaining <= 0) return { ...out, capReached: true }
+  }
+
+  const paused = await pausedCountries(supabase)
+  ready = ready.filter(r => !paused.get(countryKey(r.country)) || (out.skipped += 1, false))
+
+  const perRun = Math.min(remaining, Math.max(1, Math.min(Number(env.AUTO_FOLLOW_UP_PER_RUN) || AUTO_FOLLOW_UP_PER_RUN_DEFAULT, 10)))
+  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+
+  // A failed attempt is retried tomorrow; after MAX_AUTO_ATTEMPTS the lead is handed back to the owner.
+  const recordFailure = async (row, why) => {
+    const attempts = (row.auto_follow_up_attempts ?? 0) + 1
+    if (attempts >= MAX_AUTO_ATTEMPTS) {
+      await supabase.from('employer_leads').update({ auto_follow_up_attempts: attempts, auto_follow_up_off: true }).eq('id', row.id)
+      await note(row.id, `Automatic follow-up not sent: ${why}. Gave up after ${MAX_AUTO_ATTEMPTS} attempts and turned automatic follow-up off for this lead. Send the follow-up yourself or leave it.`)
+    } else {
+      await supabase.from('employer_leads').update({ auto_follow_up_attempts: attempts, next_follow_up: tomorrow }).eq('id', row.id)
+      await note(row.id, `Automatic follow-up not sent: ${why}. Will try again tomorrow (attempt ${attempts} of ${MAX_AUTO_ATTEMPTS}).`)
+    }
+    out.failed += 1
+  }
+
+  let handled = 0
+  for (const row of ready) {
+    if (handled >= perRun) break
+
+    // Only a lead with exactly one email sent so far. Zero means it was reached some other way
+    // (WhatsApp), two or more means the follow-up already went and the sequence is finished.
+    const { data: sent, error: cErr } = await supabase.from('employer_lead_activities')
+      .select('id, summary, body').eq('lead_id', row.id).eq('kind', 'email_sent')
+      .order('created_at', { ascending: true }).limit(3)
+    if (cErr || sent?.length !== 1) { out.skipped += 1; continue }
+
+    // Write the follow-up in the language of the email that was actually sent.
+    const first = sent[0]
+    const sentSubject = String(first.summary ?? '').replace(/^Email sent:\s*/i, '').trim()
+    const prepared = { ...row, draft_body: first.body || row.draft_body, draft_subject: sentSubject || row.draft_subject }
+
+    if (dry) {
+      const { count: already } = await supabase.from('employer_lead_activities')
+        .select('id', { count: 'exact', head: true }).eq('lead_id', row.id).like('summary', 'DRY RUN%')
+      if (already) { out.skipped += 1; continue }
+      handled += 1
+      const d = await buildFollowUp(prepared, env)
+      await note(row.id, d.error
+        ? `DRY RUN (nothing sent): the follow-up could not be written. ${d.error}`
+        : `DRY RUN (nothing was sent). The follow-up would be sent in ${d.language}.\nSubject: ${d.subject}\n\n${d.body}`)
+      out.dryRun += 1
+      continue
+    }
+
+    const draft = await buildFollowUp(prepared, env)
+    handled += 1
+    if (draft.error) { await recordFailure(row, draft.error); continue }
+
+    // Claim it. If another run got there first, the update matches nothing.
+    const { data: claimed } = await supabase.from('employer_leads')
+      .update({ next_follow_up: null })
+      .eq('id', row.id).eq('next_follow_up', row.next_follow_up).eq('stage', 'contacted').select('id')
+    if (!claimed?.length) continue
+
+    const result = await sendLeadEmail(env, supabase, row.id, draft.subject, draft.body, null, { auto: true })
+    if (result.success) { out.sent += 1; continue }
+    if (result.dailyLimitHit) {
+      await supabase.from('employer_leads').update({ next_follow_up: row.next_follow_up }).eq('id', row.id)
+      out.waiting += 1
+      break
+    }
+    await recordFailure(row, result.error)
+  }
+  return out
+}
+
+// Once a day (cron "30 2 * * *", 08:30 in Dhaka): emails the owner what the follow-up system did.
+// Needs the API variable LEADS_SUMMARY_EMAIL; without it the summary only goes to the log.
+export async function runDailySummary(env) {
+  const mode = autoMode(env)
+  if (mode === 'off') return { off: true }
+  const supabase = getSupabase(env)
+  const day = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+  const month = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
+  const head = (table) => supabase.from(table).select('id', { count: 'exact', head: true })
+
+  const [sent24, failed24, dry24, gaveUp, sent30, replies30, due] = await Promise.all([
+    head('employer_lead_activities').eq('kind', 'email_sent').like('summary', `${AUTO_SUMMARY_PREFIX}%`).gte('created_at', day),
+    head('employer_lead_activities').eq('kind', 'note').like('summary', 'Automatic follow-up not sent%').gte('created_at', day),
+    head('employer_lead_activities').eq('kind', 'note').like('summary', 'DRY RUN%').gte('created_at', day),
+    head('employer_leads').gte('auto_follow_up_attempts', MAX_AUTO_ATTEMPTS),
+    supabase.from('employer_lead_activities').select('lead_id, created_at').eq('kind', 'email_sent').like('summary', `${AUTO_SUMMARY_PREFIX}%`).gte('created_at', month).limit(1000),
+    supabase.from('employer_lead_activities').select('lead_id, created_at').eq('kind', 'reply').gte('created_at', month).limit(2000),
+    loadDueFollowUps(supabase),
+  ])
+
+  // Follow-ups from the last 30 days whose lead replied afterwards.
+  const followUps = sent30.data ?? []
+  const repliesByLead = new Map()
+  for (const r of replies30.data ?? []) {
+    const list = repliesByLead.get(r.lead_id) ?? []
+    list.push(Date.parse(r.created_at)); repliesByLead.set(r.lead_id, list)
+  }
+  const repliedLeads = new Set(
+    followUps.filter(f => (repliesByLead.get(f.lead_id) ?? []).some(t => t > Date.parse(f.created_at))).map(f => f.lead_id)
+  )
+  const sentLeads = new Set(followUps.map(f => f.lead_id))
+
+  const needConsent = consentCountries(env)
+  const dueRows = due.rows ?? []
+  const noTz = dueRows.filter(r => !timeZoneForCountry(r.country)).length
+  const blocked = dueRows.filter(r => needConsent.has(countryKey(r.country)) && !r.consent_on_record).length
+
+  const lines = [
+    `Follow-up summary (mode: ${mode})`,
+    '',
+    'Last 24 hours',
+    `- Automatic follow-ups sent: ${sent24.count ?? 0}`,
+    `- Could not be sent (will retry or gave up): ${failed24.count ?? 0}`,
+    ...(mode === 'dry' ? [`- Dry-run drafts written for you to read: ${dry24.count ?? 0}`] : []),
+    '',
+    'Right now',
+    `- Leads whose follow-up date has passed: ${dueRows.length}`,
+    `- Of those, held back because the country needs prior consent and none is on record: ${blocked}`,
+    `- Of those, skipped because the country has no time zone in the app: ${noTz}`,
+    `- Leads where automatic follow-up gave up after ${MAX_AUTO_ATTEMPTS} attempts: ${gaveUp.count ?? 0}`,
+    '',
+    'Last 30 days',
+    `- Leads that got an automatic follow-up: ${sentLeads.size}`,
+    `- Of those, leads that replied afterwards: ${repliedLeads.size}${sentLeads.size ? ` (${Math.round(100 * repliedLeads.size / sentLeads.size)}%)` : ''}`,
+  ]
+  const text = lines.join('\n')
+  const quiet = !(sent24.count || failed24.count || dry24.count || gaveUp.count || dueRows.length || sentLeads.size)
+  if (quiet) return { quiet: true }
+
+  const to = String(env.LEADS_SUMMARY_EMAIL ?? '').trim()
+  console.log('[leads] daily summary\n' + text)
+  if (!to || !zohoConfigured(env)) return { logged: true }
+  try {
+    await sendViaZoho(env, { to, subject: `Follow-up summary ${new Date().toISOString().slice(0, 10)}`, html: textToHtml(text) })
+    return { emailed: true }
+  } catch (err) {
+    return { logged: true, error: err?.message ?? String(err) }
+  }
 }
 
 // ── POST /api/v1/leads/:id/convert ────────────────────────────────────────────
