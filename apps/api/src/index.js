@@ -4,7 +4,7 @@ import { logger } from 'hono/logger'
 import notifications from './routes/notifications.js'
 import passports from './routes/passports.js'
 import users from './routes/users.js'
-import leads, { runInboxCheck, runScheduledSends } from './routes/leads.js'
+import leads, { runInboxCheck, runScheduledSends, runAutoFollowUps, runDailySummary } from './routes/leads.js'
 
 const app = new Hono()
 
@@ -27,13 +27,34 @@ export default {
   fetch: app.fetch,
   // Two cron schedules in wrangler.toml:
   //   */15 * * * *  sends scheduled employer emails that are due
-  //   0 */4 * * *   checks the inbox for replies, refusals and bounces
+  //   0 * * * *     checks the inbox for replies, refusals and bounces (hourly)
+  //   30 2 * * *    daily follow-up summary to the owner (08:30 Dhaka)
+  //   7,12,17 * * * *  sends due automatic follow-ups (recipient local time 12:00-17:00)
   async scheduled(event, env, ctx) {
     if (event.cron === '*/15 * * * *') {
       ctx.waitUntil(
         runScheduledSends(env)
           .then(r => { if (r.sent || r.cancelled || r.failed || r.waiting || r.error) console.log('[leads] scheduled sends', JSON.stringify(r)) })
           .catch(err => console.error('[leads] scheduled sends failed:', err?.message ?? err))
+      )
+      return
+    }
+    if (event.cron === '30 2 * * *') {
+      // Once a day: emails the owner a short report on what the follow-up system did.
+      ctx.waitUntil(
+        runDailySummary(env)
+          .then(r => console.log('[leads] daily summary', JSON.stringify(r)))
+          .catch(err => console.error('[leads] daily summary failed:', err?.message ?? err))
+      )
+      return
+    }
+    if (event.cron === '7,12,17 * * * *') {
+      // Three times an hour, just after the inbox check: sends automatic follow-ups whose recipient's local time is 12:00-17:00.
+      // The hourly inbox check has already recorded replies and refusals.
+      ctx.waitUntil(
+        runAutoFollowUps(env)
+          .then(r => { if (r.sent || r.failed || r.waiting || r.error || r.noTimezone) console.log('[leads] auto follow-ups', JSON.stringify(r)) })
+          .catch(err => console.error('[leads] auto follow-ups failed:', err?.message ?? err))
       )
       return
     }
