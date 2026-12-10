@@ -10,7 +10,7 @@ API_URL     = "https://api.bhuiyanworkforce.com"
 # Automatic follow-up: ONE per address, 7 days after the first email if there is no reply.
 #   "off" = nothing   "dry" = writes the follow-up as a note on the lead, sends nothing   "on" = sends
 # Start with "dry", read the notes, then switch to "on".
-AUTO_FOLLOW_UP = "off"
+AUTO_FOLLOW_UP = "dry"
 # AUTO_FOLLOW_UP_PER_RUN = "2"   # optional, max automatic follow-ups per run (1-10). Keep at 2 on the free plan
 # LEADS_SUMMARY_EMAIL = ""   # where the daily summary is emailed
 # AUTO_FOLLOW_UP_CONSENT_COUNTRIES = "poland,romania,greece,germany,austria,italy,spain,czech republic,czechia,saudi arabia"
