@@ -715,6 +715,8 @@ EmailModal.propTypes = {
     draft_body: PropTypes.string,
     scheduled_send_at: PropTypes.string,
     auto_vetted: PropTypes.bool,
+    auto_follow_up_off: PropTypes.bool,
+    consent_on_record: PropTypes.bool,
     first_contacted_at: PropTypes.string,
   }).isRequired,
   onClose: PropTypes.func.isRequired,
@@ -914,7 +916,7 @@ function LeadDetail({ lead, onClose, onChanged }) {
             <label className="flex flex-col gap-1">
               <span className="text-xs text-slate-500 font-semibold">Stage</span>
               <select value={lead.stage}
-                onChange={e => update({ stage: e.target.value }, { kind: 'stage_change', summary: `Stage set to ${e.target.value}` })}
+                onChange={e => update({ stage: e.target.value, ...(['replied', 'won', 'lost'].includes(e.target.value) ? { next_follow_up: null } : {}) }, { kind: 'stage_change', summary: `Stage set to ${e.target.value}` })}
                 className={inputClass}>
                 {STAGES.map(s => <option key={s} value={s}>{s}</option>)}
               </select>
@@ -927,12 +929,26 @@ function LeadDetail({ lead, onClose, onChanged }) {
           </div>
           {lead.stage === 'contacted' && (
             <button type="button"
-              onClick={() => update({ stage: 'replied' }, { kind: 'reply', summary: 'Marked as replied' })}
+              onClick={() => update({ stage: 'replied', next_follow_up: null }, { kind: 'reply', summary: 'Marked as replied' })}
               className="flex items-center justify-center gap-2 bg-violet-600/20 text-violet-300 border border-violet-500/40 py-2 rounded-xl text-sm font-bold">
               <Reply size={16} /> They replied
             </button>
           )}
           {dueNow && <p className="text-amber-400 text-xs flex items-center gap-1"><CalendarClock size={14} /> Follow-up is due</p>}
+          {lead.stage === 'contacted' && (
+            <div className="flex flex-col gap-2">
+              <label className="flex items-center gap-2 text-xs text-slate-400">
+                <input type="checkbox" checked={!lead.auto_follow_up_off}
+                  onChange={e => update({ auto_follow_up_off: !e.target.checked }, { kind: 'note', summary: e.target.checked ? 'Automatic follow-up turned on' : 'Automatic follow-up turned off' })} />
+                Send one automatic follow-up if there is no reply (then no more emails to this address)
+              </label>
+              <label className="flex items-center gap-2 text-xs text-slate-400">
+                <input type="checkbox" checked={!!lead.consent_on_record}
+                  onChange={e => update({ consent_on_record: e.target.checked }, { kind: 'note', summary: e.target.checked ? 'Marked: this company has agreed to, or asked for, contact' : 'Consent on record removed' })} />
+                This company has agreed to, or asked for, contact (needed for automatic follow-ups in Poland, Romania, Greece and other consent countries)
+              </label>
+            </div>
+          )}
 
           <div className="flex flex-col gap-2">
             <button type="button" disabled={!canEmail} onClick={() => setShowEmail(true)}
@@ -982,7 +998,13 @@ function LeadDetail({ lead, onClose, onChanged }) {
             <ul className="flex flex-col gap-2">
               {activities.map(a => (
                 <li key={a.id} className="border-l-2 border-slate-700 pl-3">
-                  <p className="text-slate-300 text-sm break-words">{a.summary}</p>
+                  <p className="text-slate-300 text-sm break-words whitespace-pre-wrap">{a.summary}</p>
+                  {a.body && (
+                    <details className="mt-1">
+                      <summary className="text-slate-500 text-[11px] cursor-pointer">Show the email text</summary>
+                      <p className="text-slate-400 text-xs break-words whitespace-pre-wrap mt-1">{a.body}</p>
+                    </details>
+                  )}
                   <p className="text-slate-600 text-[11px]">{label(a.kind)} · {new Date(a.created_at).toLocaleString()}</p>
                 </li>
               ))}
@@ -1032,6 +1054,8 @@ LeadDetail.propTypes = {
     draft_body: PropTypes.string,
     scheduled_send_at: PropTypes.string,
     auto_vetted: PropTypes.bool,
+    auto_follow_up_off: PropTypes.bool,
+    consent_on_record: PropTypes.bool,
   }).isRequired,
   onClose: PropTypes.func.isRequired,
   onChanged: PropTypes.func.isRequired,
