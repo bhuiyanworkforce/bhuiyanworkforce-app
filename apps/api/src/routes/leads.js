@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js'
 import { escHtml, isValidEmail } from '../lib/emailUtils.js'
 import { planSlots, describeLocal, describeDhaka, dhakaDateKey, dhakaDayStartMs, isValidSlot, timeZoneForCountry, localParts, sendDaysFor } from '../lib/sendSlots.js'
 import { buildFollowUp } from '../lib/followUpDraft.js'
+import { looksLikeAutoReply } from '../lib/autoReply.js'
 import { looksLikeRefusal, normalizeForMatch, optOutFooter, ALL_FOOTERS } from '../lib/optOut.js'
 
 // Owner-only employer lead actions that need the service role:
@@ -329,7 +330,7 @@ export async function runInboxCheck(env) {
     if (seen.has(`${lead.id}|${id}`)) continue
     seen.add(`${lead.id}|${id}`)
 
-    if (AUTO_REPLY_RE.test(subjectNorm)) {
+    if (AUTO_REPLY_RE.test(subjectNorm) || looksLikeAutoReply(subject, summaryText, from)) {
       await supabase.from('employer_lead_activities').insert({
         lead_id: lead.id, kind: 'note', summary: `Automatic reply, not counted: ${subject} [${id}]`,
       })
