@@ -10,12 +10,13 @@ API_URL     = "https://api.bhuiyanworkforce.com"
 # Automatic follow-up: ONE per address, 7 days after the first email if there is no reply.
 #   "off" = nothing   "dry" = writes the follow-up as a note on the lead, sends nothing   "on" = sends
 # Start with "dry", read the notes, then switch to "on".
-AUTO_FOLLOW_UP = "dry"
+AUTO_FOLLOW_UP = "on"
 # AUTO_FOLLOW_UP_PER_RUN = "2"   # optional, max automatic follow-ups per run (1-10). Keep at 2 on the free plan
 # LEADS_SUMMARY_EMAIL = ""   # where the daily summary is emailed
-# AUTO_FOLLOW_UP_CONSENT_COUNTRIES = "poland,romania,greece,germany,austria,italy,spain,czech republic,czechia,saudi arabia"
-#   Countries that need prior consent for business email: automatic follow-ups there only go to leads with
-#   "consent on record" ticked. An empty value turns this check off.
+# Countries that need prior consent for business email: automatic follow-ups there only go to leads with
+# "consent on record" ticked. Empty = check turned OFF (owner decision, 11 Dec 2026). To turn it back on, delete the
+# line below, or set it to "poland,romania,greece,germany,austria,italy,spain,czech republic,czechia,saudi arabia".
+AUTO_FOLLOW_UP_CONSENT_COUNTRIES = ""
 # AUTO_FOLLOW_UP_DAILY_LIMIT = "20"   # optional, can only lower the 20 per day
 # Follow-ups in languages other than English or Greek are translated by Claude.
 # That needs the secret:  wrangler secret put ANTHROPIC_API_KEY
