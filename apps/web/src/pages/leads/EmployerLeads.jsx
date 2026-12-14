@@ -1,5 +1,6 @@
 import PropTypes from 'prop-types'
 import { useCallback, useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { safeDelete, todayISO } from '../../lib/utils'
 import {
@@ -939,7 +940,7 @@ function LeadDetail({ lead, onClose, onChanged }) {
             <div className="flex flex-col gap-2">
               <label className="flex items-center gap-2 text-xs text-slate-400">
                 <input type="checkbox" checked={!lead.auto_follow_up_off}
-                  onChange={e => update({ auto_follow_up_off: !e.target.checked }, { kind: 'note', summary: e.target.checked ? 'Automatic follow-up turned on' : 'Automatic follow-up turned off' })} />
+                  onChange={e => update({ auto_follow_up_off: !e.target.checked, ...(e.target.checked ? { auto_follow_up_attempts: 0 } : {}) }, { kind: 'note', summary: e.target.checked ? 'Automatic follow-up turned on' : 'Automatic follow-up turned off' })} />
                 Send one automatic follow-up if there is no reply (then no more emails to this address)
               </label>
               <label className="flex items-center gap-2 text-xs text-slate-400">
@@ -1068,7 +1069,10 @@ export default function EmployerLeads() {
   const [error, setError] = useState(null)
   const [refreshing, setRefreshing] = useState(false)
   const [search, setSearch] = useState('')
-  const [stageFilter, setStageFilter] = useState('all')
+  const [stageFilter, setStageFilter] = useState(() => {
+    const f = new URLSearchParams(window.location.search).get('filter')
+    return ['due', 'replies', 'bounced'].includes(f) ? f : 'all'
+  })
   const [checking, setChecking] = useState(false)
   const [inboxMsg, setInboxMsg] = useState('')
   const [showAdd, setShowAdd] = useState(false)
@@ -1076,7 +1080,13 @@ export default function EmployerLeads() {
   const [showQueue, setShowQueue] = useState(false)
   const [showVet, setShowVet] = useState(false)
   const [alertCount, setAlertCount] = useState(0)
-  const [selectedId, setSelectedId] = useState(null)
+  // The dashboard links here with ?filter=due|replies|bounced or ?lead=<id>; read it once, then tidy the address.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [selectedId, setSelectedId] = useState(() => searchParams.get('lead'))
+  useEffect(() => {
+    if (searchParams.has('filter') || searchParams.has('lead')) setSearchParams({}, { replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const [confirmDelete, setConfirmDelete] = useState(null)
 
   const fetchLeads = useCallback(async () => {
@@ -1158,8 +1168,13 @@ export default function EmployerLeads() {
   const isCallList = l => (!l.contact_email || l.email_bounced) && !!l.contact_phone && !l.do_not_contact && !['won', 'lost'].includes(l.stage)
   const callCount = leads.filter(isCallList).length
   // Leads whose last email bounced. Correcting the address (or switching to WhatsApp) takes them off this list.
-  const isBounced = l => !!l.email_bounced && !['won', 'lost'].includes(l.stage)
+  const isBounced = l => !!l.email_bounced && !['won', 'lost'].includes(l.stage) && !l.do_not_contact
   const bouncedCount = leads.filter(isBounced).length
+  // Follow-up date reached, nobody has replied, and the email address works. The dashboard uses the same rule.
+  const isDue = l => !!l.next_follow_up && l.next_follow_up <= today && !['replied', 'negotiating', 'won', 'lost'].includes(l.stage) && !l.do_not_contact && !l.email_bounced
+  const isReply = l => ['replied', 'negotiating'].includes(l.stage) && !l.do_not_contact
+  const dueCount = leads.filter(isDue).length
+  const replyCount = leads.filter(isReply).length
   const needsReview = l => l.vetting_status === 'pending' && !l.do_not_contact && !['won', 'lost'].includes(l.stage)
   const reviewCount = leads.filter(needsReview).length
   const scheduledCount = leads.filter(l => l.scheduled_send_at).length
@@ -1177,10 +1192,10 @@ export default function EmployerLeads() {
   const isHeld = l => l.vetting_status === 'hold' && !['won', 'lost'].includes(l.stage)
   const heldCount = leads.filter(isHeld).length
   const filtered = leads.filter(l =>
-    (stageFilter === 'all' || (stageFilter === 'call_list' ? isCallList(l) : stageFilter === 'bounced' ? isBounced(l) : stageFilter === 'needs_review' ? needsReview(l) : stageFilter === 'flagged_passed' ? flaggedPassed(l) : stageFilter === 'held' ? isHeld(l) : l.stage === stageFilter)) &&
+    (stageFilter === 'all' || (stageFilter === 'call_list' ? isCallList(l) : stageFilter === 'due' ? isDue(l) : stageFilter === 'replies' ? isReply(l) : stageFilter === 'bounced' ? isBounced(l) : stageFilter === 'needs_review' ? needsReview(l) : stageFilter === 'flagged_passed' ? flaggedPassed(l) : stageFilter === 'held' ? isHeld(l) : l.stage === stageFilter)) &&
     (l.company_name?.toLowerCase().includes(q) || l.country?.toLowerCase().includes(q))
   )
-  const dueCount = leads.filter(l => l.next_follow_up && l.next_follow_up <= today && !['won', 'lost'].includes(l.stage)).length
+  if (stageFilter === 'due') filtered.sort((a, b) => a.next_follow_up.localeCompare(b.next_follow_up))   // oldest first
   const selected = leads.find(l => l.id === selectedId) ?? null
 
   return (
@@ -1224,10 +1239,10 @@ export default function EmployerLeads() {
       </div>
 
       <div className="flex gap-2 overflow-x-auto pb-1">
-        {['all', 'call_list', 'bounced', 'needs_review', 'flagged_passed', 'held', 'scheduled', ...STAGES].map(s => (
+        {['all', 'due', 'replies', 'bounced', 'call_list', 'needs_review', 'flagged_passed', 'held', 'scheduled', ...STAGES].map(s => (
           <button key={s} type="button" onClick={() => setStageFilter(s)}
             className={`flex-none text-xs font-bold px-3 py-1.5 rounded-full capitalize border ${stageFilter === s ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/50' : 'bg-slate-900 text-slate-400 border-slate-800'}`}>
-            {s === 'call_list' ? `WhatsApp list (${callCount})` : s === 'bounced' ? `Bounced (${bouncedCount})` : s === 'needs_review' ? `Needs review (${reviewCount})` : s === 'flagged_passed' ? `Passed after flag (${flaggedCount})` : s === 'held' ? `Held (${heldCount})` : s === 'scheduled' ? `Scheduled (${scheduledCount})${alertCount > 0 ? ` ⚠ ${alertCount}` : ''}` : s}
+            {s === 'due' ? `Follow-ups due (${dueCount})` : s === 'replies' ? `Replies (${replyCount})` : s === 'call_list' ? `WhatsApp list (${callCount})` : s === 'bounced' ? `Bounced (${bouncedCount})` : s === 'needs_review' ? `Needs review (${reviewCount})` : s === 'flagged_passed' ? `Passed after flag (${flaggedCount})` : s === 'held' ? `Held (${heldCount})` : s === 'scheduled' ? `Scheduled (${scheduledCount})${alertCount > 0 ? ` ⚠ ${alertCount}` : ''}` : s}
           </button>
         ))}
       </div>
@@ -1267,6 +1282,12 @@ export default function EmployerLeads() {
                           {due ? ' · follow-up due' : ''}
                           {l.email_bounced ? ' · email bounced' : ''}
                         </p>
+                        {stageFilter === 'due' && (
+                          <p className="text-amber-400/80 text-xs truncate">
+                            Due {l.next_follow_up} · {Math.max(0, Math.round((Date.parse(today) - Date.parse(l.next_follow_up)) / 86400000))} days overdue
+                            {l.auto_follow_up_off ? ' · automatic follow-up off' : ''}
+                          </p>
+                        )}
                         {stageFilter === 'bounced' && (
                           <p className="text-amber-400/80 text-xs truncate">Bounced address: {l.contact_email || 'none'}{l.contact_phone ? ' · has phone' : ''}</p>
                         )}
