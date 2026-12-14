@@ -18,8 +18,9 @@ AUTO_FOLLOW_UP = "on"
 # line below, or set it to "poland,romania,greece,germany,austria,italy,spain,czech republic,czechia,saudi arabia".
 AUTO_FOLLOW_UP_CONSENT_COUNTRIES = ""
 # AUTO_FOLLOW_UP_DAILY_LIMIT = "20"   # optional, can only lower the 20 per day
-# Follow-ups in languages other than English or Greek are translated by Claude.
-# That needs the secret:  wrangler secret put ANTHROPIC_API_KEY
+# Follow-ups in languages other than English or Greek are translated by Cloudflare's free translation model
+# (the [ai] binding at the bottom of this file, free up to 10,000 "neurons" a day, no card needed).
+# Optional, better wording but paid: add the secret ANTHROPIC_API_KEY and Claude is used instead.
 
 # Secrets added via Cloudflare dashboard (wrangler secret put <NAME>):
 # SUPABASE_URL
@@ -58,3 +59,7 @@ crons = ["0 * * * *", "*/15 * * * *", "7,12,17 * * * *", "30 2 * * *"]
 binding = "RATE_LIMIT_KV"
 id      = "dd91be6b5ef64636b762dc023a94bf43"
 preview_id = "dd91be6b5ef64636b762dc023a94bf43"
+
+# Cloudflare Workers AI: used for the free translation of follow-ups.
+[ai]
+binding = "AI"
