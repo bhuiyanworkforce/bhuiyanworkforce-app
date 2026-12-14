@@ -31,8 +31,9 @@ export default function LeadsDueCard() {
   if (!leads) return null
 
   const today = todayISO()
+  // Same rule as the Follow-ups due tab on the leads page: a bounced address cannot be followed up by email.
   const due = leads
-    .filter(l => l.next_follow_up && l.next_follow_up <= today && l.stage !== 'replied' && l.stage !== 'negotiating')
+    .filter(l => l.next_follow_up && l.next_follow_up <= today && l.stage !== 'replied' && l.stage !== 'negotiating' && !l.email_bounced)
     .sort((a, b) => a.next_follow_up.localeCompare(b.next_follow_up))
   const replied = leads.filter(l => l.stage === 'replied' || l.stage === 'negotiating')
   const bounced = leads.filter(l => l.email_bounced)
@@ -40,9 +41,9 @@ export default function LeadsDueCard() {
   if (due.length === 0 && replied.length === 0 && bounced.length === 0) return null
 
   const tiles = [
-    { label: 'Follow-ups due', value: due.length, icon: CalendarClock, tone: 'text-amber-400' },
-    { label: 'Replies to answer', value: replied.length, icon: Reply, tone: 'text-emerald-400' },
-    { label: 'Bounced emails', value: bounced.length, icon: MailX, tone: 'text-red-400' },
+    { label: 'Follow-ups due', value: due.length, icon: CalendarClock, tone: 'text-amber-400', filter: 'due' },
+    { label: 'Replies to answer', value: replied.length, icon: Reply, tone: 'text-emerald-400', filter: 'replies' },
+    { label: 'Bounced emails', value: bounced.length, icon: MailX, tone: 'text-red-400', filter: 'bounced' },
   ]
 
   return (
@@ -54,19 +55,20 @@ export default function LeadsDueCard() {
         <ChevronRight size={14} className="text-slate-600" />
       </button>
       <div className="grid grid-cols-3 divide-x divide-slate-800">
-        {tiles.map(({ label, value, icon: Icon, tone }) => (
-          <div key={label} className="px-3 py-3 flex flex-col items-center text-center">
+        {tiles.map(({ label, value, icon: Icon, tone, filter }) => (
+          <button key={label} type="button" onClick={() => navigate(`/employer-leads?filter=${filter}`)}
+            className="px-3 py-3 flex flex-col items-center text-center active:bg-slate-800">
             <Icon size={15} className={tone} />
             <p className="text-lg font-extrabold text-slate-100 mt-1">{value}</p>
             <p className="text-slate-500 text-[10px] font-medium leading-tight">{label}</p>
-          </div>
+          </button>
         ))}
       </div>
       {due.length > 0 && (
         <ul className="border-t border-slate-800">
           {due.slice(0, 5).map((l, i, arr) => (
             <li key={l.id} className={i < arr.length - 1 ? 'border-b border-slate-800' : ''}>
-              <button type="button" onClick={() => navigate('/employer-leads')} className="w-full flex items-center gap-3 px-4 py-2.5 text-left active:bg-slate-800">
+              <button type="button" onClick={() => navigate(`/employer-leads?lead=${l.id}`)} className="w-full flex items-center gap-3 px-4 py-2.5 text-left active:bg-slate-800">
                 <div className="flex-1 min-w-0">
                   <p className="text-slate-200 text-xs font-semibold truncate">{l.company_name}</p>
                   <p className="text-slate-500 text-[10px] truncate">{[l.country, `due ${l.next_follow_up}`].filter(Boolean).join(' · ')}</p>
@@ -75,6 +77,13 @@ export default function LeadsDueCard() {
               </button>
             </li>
           ))}
+          {due.length > 5 && (
+            <li className="border-t border-slate-800">
+              <button type="button" onClick={() => navigate('/employer-leads?filter=due')} className="w-full px-4 py-2.5 text-center text-indigo-300 text-xs font-bold active:bg-slate-800">
+                See all {due.length} follow-ups due
+              </button>
+            </li>
+          )}
         </ul>
       )}
     </div>
