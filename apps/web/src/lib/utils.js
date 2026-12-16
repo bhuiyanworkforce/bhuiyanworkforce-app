@@ -88,3 +88,13 @@ export async function safeDelete(supabase, table, column, value) {
     return { ok: false, message: err.message || 'Something went wrong deleting this record.' }
   }
 }
+
+// wa.me needs the country code and digits only. Local Bangladeshi numbers (01XXXXXXXXX) get 880.
+export function whatsappUrl(phone) {
+  let n = String(phone ?? '')
+    .replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d)))
+    .replace(/\D/g, '')
+  if (n.startsWith('00')) n = n.slice(2)
+  if (/^01\d{9}$/.test(n)) n = `88${n}`
+  return n.length >= 8 ? `https://wa.me/${n}` : null
+}

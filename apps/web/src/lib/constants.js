@@ -151,3 +151,30 @@ export const JOB_CATEGORIES_PRESET = [
   { name: 'IT Technician',       icon: '💻', color: 'bg-blue-500/15 text-blue-400'    },
   { name: 'General Labour',      icon: '👷', color: 'bg-gray-500/15 text-gray-400'    },
 ]
+
+// ─── Candidate registration (values match the website form) ────────────────────
+export const EXPERIENCE_OPTIONS = ['Less than 1 year', '1–2 years', '3–5 years', '6–10 years', '10+ years']
+
+export const ANY_COUNTRY = 'Open to Any Country'
+export const PREFERRED_COUNTRIES = [
+  'Saudi Arabia', 'UAE', 'Qatar', 'Kuwait', 'Oman', 'Bahrain', 'Jordan',
+  'Malaysia', 'Singapore', 'Maldives',
+  'Poland', 'Romania', 'Serbia', 'Portugal', 'Greece', 'Hungary', 'Croatia',
+  'Czech Republic', 'Lithuania', 'Latvia', 'Estonia', 'Bulgaria', 'Cyprus',
+  'Slovakia', 'Bosnia and Herzegovina', 'Montenegro', 'Slovenia', 'North Macedonia', 'Italy',
+  'Armenia', 'Georgia', 'Seychelles', 'Mauritius',
+]
+
+// Website trades that have no job category of their own in the app.
+export const WEBSITE_ONLY_TRADES = [
+  'Construction & Engineering', 'Oil & Gas', 'Chefs & Hospitality', 'Farm & Garden',
+  'Retail & Supermarket Staff', 'Steel Fixing & Reinforcement', 'Landscaping & Groundskeeping',
+  'Electrical Helpers & Cable Pullers', 'Laundry & Linen Services', 'Food Processing & Packing',
+  'Fishery & Aquaculture', 'Other',
+]
+
+export const AVAILABILITY_OPTIONS = [
+  { key: 'available',   label: 'Available',     color: 'bg-emerald-500/15 text-emerald-400' },
+  { key: 'not_now',     label: 'Not right now', color: 'bg-amber-500/15 text-amber-400' },
+  { key: 'unavailable', label: 'Not available', color: 'bg-red-500/15 text-red-400' },
+]
