@@ -1,9 +1,16 @@
 import PropTypes from 'prop-types'
 import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
+import { useAuth } from '../../hooks/useAuth'
 import { X } from 'lucide-react'
 
 export default function EditCandidateModal({ candidate, onClose, onSaved }) {
+  const { profile } = useAuth()
+  // Website candidates are assigned to the owner. Only the owner can give them
+  // to a sub agent; the database enforces this too.
+  const isOwner = profile?.role === 'owner'
+  const ownerAssigned = !!candidate.owner_assigned
+  const subAgentLocked = ownerAssigned && !isOwner
   const [form, setForm] = useState({
     full_name:     candidate.full_name     || '',
     phone:         candidate.phone         || '',
@@ -36,22 +43,57 @@ export default function EditCandidateModal({ candidate, onClose, onSaved }) {
   async function handleSave() {
     if (!form.full_name.trim()) { setError('Name is required'); return }
     setSaving(true)
+    setError('')
     // Empty optional fields must be sent as null, not '' — Postgres rejects an
     // empty string for a date column ("invalid input syntax for type date"),
     // which made every edit fail for candidates with no date of birth.
+    // The sub agent is not part of this update. It is saved separately below,
+    // through the function that applies the website-candidate rule.
+    const { sub_agent_id: newSubAgent, ...rest } = form
     const payload = {
-      ...form,
+      ...rest,
       name: form.full_name,
       date_of_birth: form.date_of_birth || null,
-      sub_agent_id: form.sub_agent_id || null,
       job_category_id: form.job_category_id || null,
     }
-    const { error: err } = await supabase
-      .from('candidates')
-      .update(payload)
-      .eq('id', candidate.id)
-    if (err) { setError(err.message); setSaving(false); return }
-    onSaved({ ...candidate, ...payload })
+
+    const changedOther =
+      ['full_name', 'phone', 'nationality', 'address'].some(k => (form[k] || '') !== (candidate[k] || '')) ||
+      (form.date_of_birth || '') !== (candidate.date_of_birth || '') ||
+      (form.job_category_id || '') !== (candidate.job_category_id || '')
+
+    if (changedOther) {
+      const { data: rows, error: err } = await supabase
+        .from('candidates')
+        .update(payload)
+        .eq('id', candidate.id)
+        .select('id')
+      if (err) { setError(err.message); setSaving(false); return }
+      // A role that may not edit this candidate gets no error from the
+      // database, just no row. Say so instead of closing as if it saved.
+      if (!rows || rows.length === 0) {
+        setError('You can only edit the details of candidates you added. You can still change the sub agent.')
+        setSaving(false)
+        return
+      }
+    }
+
+    const subAgentChanged = (newSubAgent || '') !== (candidate.sub_agent_id || '')
+    if (subAgentChanged && !subAgentLocked) {
+      const { error: err } = await supabase.rpc('assign_candidate_sub_agent', {
+        p_candidate_id: candidate.id,
+        p_sub_agent_id: newSubAgent || null,
+      })
+      if (err) { setError(err.message); setSaving(false); return }
+    }
+
+    const savedSubAgent = subAgentLocked ? (candidate.sub_agent_id || null) : (newSubAgent || null)
+    onSaved({
+      ...candidate,
+      ...payload,
+      sub_agent_id: savedSubAgent,
+      sub_agents: savedSubAgent ? agents.find(a => a.id === savedSubAgent) || null : null,
+    })
   }
 
   // The mapped fields — each gets an explicit id so <label htmlFor> can reference it
@@ -126,11 +168,19 @@ export default function EditCandidateModal({ candidate, onClose, onSaved }) {
               id="edit-candidate-sub_agent_id"
               value={form.sub_agent_id}
               onChange={e => set('sub_agent_id', e.target.value)}
-              className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-sm text-slate-100 focus:outline-none focus:border-emerald-500"
+              disabled={subAgentLocked}
+              className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-sm text-slate-100 focus:outline-none focus:border-emerald-500 disabled:opacity-60"
             >
-              <option value="">No sub agent</option>
+              <option value="">{ownerAssigned ? 'Owner (no sub agent)' : 'No sub agent'}</option>
               {agents.map(a => <option key={a.id} value={a.id}>{a.full_name}</option>)}
             </select>
+            {ownerAssigned && (
+              <p className="text-amber-400 text-xs mt-1.5">
+                {subAgentLocked
+                  ? 'This candidate came from the website and is assigned to the owner. Only the owner can change this.'
+                  : 'Website candidate. Only the owner can change the sub agent.'}
+              </p>
+            )}
           </div>
 
           <div>
@@ -174,6 +224,7 @@ EditCandidateModal.propTypes = {
     address:       PropTypes.string,
     date_of_birth: PropTypes.string,
     sub_agent_id:      PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
+    owner_assigned:    PropTypes.bool,
   }).isRequired,
   onClose: PropTypes.func.isRequired,
   onSaved: PropTypes.func.isRequired,

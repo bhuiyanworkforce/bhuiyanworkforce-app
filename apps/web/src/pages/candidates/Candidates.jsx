@@ -247,6 +247,9 @@ export default function Candidates() {
                           {c.sub_agents?.full_name && (
                             <p className="text-indigo-400 text-xs mt-0.5">Sub Agent: {c.sub_agents.full_name}</p>
                           )}
+                          {!isAgent && c.owner_assigned && !c.sub_agents?.full_name && (
+                            <p className="text-emerald-400 text-xs font-semibold mt-0.5">Assigned to Owner</p>
+                          )}
                         </div>
                         <div className="flex flex-col items-end gap-1.5 flex-none">
                           <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${stageColor(c.status || 'new')}`}>

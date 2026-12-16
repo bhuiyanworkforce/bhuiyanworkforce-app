@@ -578,6 +578,9 @@ export default function CandidateDetail({ candidate: initialCandidate, onClose, 
             {candidate.sub_agents?.full_name && (
               <p className="text-indigo-400 text-xs font-semibold mt-1">Sub Agent: {candidate.sub_agents.full_name}</p>
             )}
+            {!viewOnly && candidate.owner_assigned && !candidate.sub_agents?.full_name && (
+              <p className="text-emerald-400 text-xs font-semibold mt-1">Assigned to Owner</p>
+            )}
           </div>
 
           <CandidateRegistration
