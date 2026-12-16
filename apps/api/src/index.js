@@ -4,6 +4,7 @@ import { logger } from 'hono/logger'
 import notifications from './routes/notifications.js'
 import passports from './routes/passports.js'
 import users from './routes/users.js'
+import registrations from './routes/registrations.js'
 import leads, { runInboxCheck, runScheduledSends, runAutoFollowUps, runDailySummary } from './routes/leads.js'
 
 const app = new Hono()
@@ -22,6 +23,7 @@ app.route('/api/v1/notifications', notifications)
 app.route('/api/v1/passports', passports)
 app.route('/api/v1/users', users)
 app.route('/api/v1/leads', leads)
+app.route('/api/v1/registrations', registrations)
 
 export default {
   fetch: app.fetch,
