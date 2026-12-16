@@ -1,13 +1,15 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { useLocation } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
-import { Plus, Search, ChevronRight, RefreshCw, FileSpreadsheet } from 'lucide-react'
+import { Plus, Search, ChevronRight, RefreshCw, FileSpreadsheet, MessageCircle } from 'lucide-react'
 import {
   CANDIDATE_PIPELINE_STAGES as PIPELINE_STAGES,
   stageColor,
   stageLabel,
 } from '../../lib/constants'
+import { whatsappUrl } from '../../lib/utils'
+import CandidateFilters, { EMPTY_FILTERS, applyCandidateFilters } from './CandidateFilters'
 import AddCandidateModal from './AddCandidateModal'
 import ImportCandidatesModal from './ImportCandidatesModal'
 import SmartPassportUpload from '../passports/SmartPassportUpload'
@@ -40,6 +42,8 @@ export default function Candidates() {
   const [selected, setSelected] = useState(null)
   const [stageCounts, setStageCounts] = useState({})
   const [error, setError] = useState(null)
+  const [filters, setFilters] = useState(EMPTY_FILTERS)
+  const latestRequest = useRef(0)
 
   useEffect(() => {
     if (location.state?.openId && location.state?.openData) {
@@ -77,7 +81,9 @@ export default function Candidates() {
 
   useEffect(() => { fetchStageCounts() }, [fetchStageCounts])
 
-  const fetchCandidates = useCallback(async (searchTerm, stage, archived, newOffset = 0) => {
+  const fetchCandidates = useCallback(async (searchTerm, stage, archived, extra, newOffset = 0) => {
+    // A slow earlier response must not overwrite the list for newer filters.
+    const requestId = ++latestRequest.current
     if (newOffset === 0) setLoading(true)
     else setSearching(true)
     setError(null)
@@ -96,9 +102,13 @@ export default function Candidates() {
       query = archived ? query.not('archived_at', 'is', null) : query.is('archived_at', null)
 
       if (stage && stage !== 'all') query = query.eq('status', stage)
-      if (searchTerm?.trim()) query = query.or(`full_name.ilike.%${searchTerm}%,phone.ilike.%${searchTerm}%`)
+      // Commas and brackets would break PostgREST's or() syntax.
+      const term = searchTerm?.replace(/[,()"\\]/g, ' ').trim()
+      if (term) query = query.or(['full_name', 'phone', 'specific_role', 'trade_category'].map(f => `${f}.ilike.%${term}%`).join(','))
+      query = applyCandidateFilters(query, extra)
 
       const { data, error: err } = await query
+      if (requestId !== latestRequest.current) return
       if (err) throw err
       const results = data || []
 
@@ -108,29 +118,32 @@ export default function Candidates() {
       setHasMore(results.length === PAGE_SIZE)
       setOffset(newOffset)
     } catch {
+      if (requestId !== latestRequest.current) return
       setError('Failed to load candidates. Tap refresh to try again.')
     } finally {
-      setLoading(false)
-      setSearching(false)
+      if (requestId === latestRequest.current) {
+        setLoading(false)
+        setSearching(false)
+      }
     }
   }, [])
 
   useEffect(() => {
-    const t = setTimeout(() => fetchCandidates(search, filterStage, showArchived, 0), 300)
+    const t = setTimeout(() => fetchCandidates(search, filterStage, showArchived, filters, 0), 300)
     return () => clearTimeout(t)
-  }, [search, filterStage, showArchived, fetchCandidates])
+  }, [search, filterStage, showArchived, filters, fetchCandidates])
 
   async function handleRefresh() {
     setRefreshing(true)
     await Promise.all([
-      fetchCandidates(search, filterStage, showArchived, 0),
+      fetchCandidates(search, filterStage, showArchived, filters, 0),
       fetchStageCounts(),
     ])
     setRefreshing(false)
   }
 
   async function loadMore() {
-    await fetchCandidates(search, filterStage, showArchived, offset + PAGE_SIZE)
+    await fetchCandidates(search, filterStage, showArchived, filters, offset + PAGE_SIZE)
   }
 
   const totalCount = Object.values(stageCounts).reduce((a, b) => a + b, 0)
@@ -175,7 +188,7 @@ export default function Candidates() {
           <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
           <label htmlFor="candidate-search" className="sr-only">Search candidates</label>
           <input id="candidate-search" value={search} onChange={e => setSearch(e.target.value)}
-            placeholder="Search by name or phone..."
+            placeholder="Search name, phone or role..."
             className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-9 pr-4 py-3 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
         </div>
 
@@ -194,6 +207,8 @@ export default function Candidates() {
           </div>
         )}
 
+        <CandidateFilters filters={filters} onChange={setFilters} />
+
         {error ? (
           <div className="flex flex-col items-center justify-center py-12 gap-3">
             <p className="text-red-400 text-sm text-center">{error}</p>
@@ -206,7 +221,7 @@ export default function Candidates() {
             {candidates.length === 0 ? (
               <div className="text-center py-12">
                 <p className="text-slate-600 text-sm mb-3">{search ? `No results for "${search}"` : 'No candidates found'}</p>
-                {!search && canAdd && (
+                {!search && !Object.values(filters).some(Boolean) && canAdd && (
                   <button onClick={() => setShowAdd(true)} className="text-indigo-400 text-sm font-semibold">
                     + Add first candidate
                   </button>
@@ -224,7 +239,11 @@ export default function Candidates() {
                         </div>
                         <div className="flex-1 min-w-0">
                           <p className="text-slate-200 text-sm font-semibold truncate">{c.full_name}</p>
-                          <p className="text-slate-500 text-xs">{c.phone} · {c.nationality}</p>
+                          <p className="text-slate-500 text-xs truncate">{[c.phone, c.specific_role || c.nationality].filter(Boolean).join(' · ')}</p>
+                          {c.preferred_countries?.length > 0 && (
+                            <p className="text-slate-500 text-xs truncate">{c.preferred_countries.join(', ')}</p>
+                          )}
+                          {c.needs_review && <p className="text-amber-400 text-xs font-semibold mt-0.5">Needs review</p>}
                           {c.sub_agents?.full_name && (
                             <p className="text-indigo-400 text-xs mt-0.5">Sub Agent: {c.sub_agents.full_name}</p>
                           )}
@@ -241,6 +260,13 @@ export default function Candidates() {
                           <ChevronRight size={16} className="text-slate-600" />
                         </div>
                       </button>
+                      {whatsappUrl(c.phone) && (
+                        <a href={whatsappUrl(c.phone)} target="_blank" rel="noopener noreferrer"
+                          aria-label={`WhatsApp ${c.full_name}`}
+                          className="flex-none p-2 rounded-xl bg-emerald-500/15 text-emerald-400">
+                          <MessageCircle size={16} />
+                        </a>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -262,7 +288,7 @@ export default function Candidates() {
           onClose={() => setShowAdd(false)}
           onSaved={() => {
             setShowAdd(false)
-            fetchCandidates(search, filterStage, showArchived, 0)
+            fetchCandidates(search, filterStage, showArchived, filters, 0)
             fetchStageCounts()
           }}
         />
@@ -274,7 +300,7 @@ export default function Candidates() {
           onClose={() => setShowSmartUpload(false)}
           onSaved={() => {
             setShowSmartUpload(false)
-            fetchCandidates(search, filterStage, showArchived, 0)
+            fetchCandidates(search, filterStage, showArchived, filters, 0)
             fetchStageCounts()
           }}
         />
@@ -285,7 +311,7 @@ export default function Candidates() {
           open={showImport}
           onClose={() => setShowImport(false)}
           onImported={() => {
-            fetchCandidates(search, filterStage, showArchived, 0)
+            fetchCandidates(search, filterStage, showArchived, filters, 0)
             fetchStageCounts()
           }}
         />
@@ -297,7 +323,7 @@ export default function Candidates() {
           viewOnly={isAgent}
           onClose={() => {
             setSelected(null)
-            fetchCandidates(search, filterStage, showArchived, 0)
+            fetchCandidates(search, filterStage, showArchived, filters, 0)
             fetchStageCounts()
           }}
         />

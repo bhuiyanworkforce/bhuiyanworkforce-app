@@ -1,10 +1,11 @@
 import PropTypes from 'prop-types'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
-import { safeDelete } from '../../lib/utils'
+import { safeDelete, whatsappUrl } from '../../lib/utils'
 import { X, Stamp, Receipt, Phone, Globe, Calendar, Paperclip, Trash2, ChevronDown, Edit2, AlertTriangle, UploadCloud } from 'lucide-react'
 import { useDropzone } from 'react-dropzone'
 import EditCandidateModal from './EditCandidateModal'
+import CandidateRegistration from './CandidateRegistration'
 import { Spinner } from '../../components/Skeleton'
 import { useAuth } from '../../hooks/useAuth'
 
@@ -555,7 +556,12 @@ export default function CandidateDetail({ candidate: initialCandidate, onClose, 
             )}
 
             {candidate.phone && (
-              <div className="flex items-center gap-2 text-slate-400 text-sm"><Phone size={14}/> {candidate.phone}</div>
+              <div className="flex items-center gap-2 text-slate-400 text-sm">
+                <Phone size={14}/>
+                {whatsappUrl(candidate.phone)
+                  ? <a href={whatsappUrl(candidate.phone)} target="_blank" rel="noopener noreferrer" className="text-emerald-400 underline">{candidate.phone} (WhatsApp)</a>
+                  : candidate.phone}
+              </div>
             )}
             {candidate.nationality && (
               <div className="flex items-center gap-2 text-slate-400 text-sm"><Globe size={14}/> {candidate.nationality}</div>
@@ -573,6 +579,13 @@ export default function CandidateDetail({ candidate: initialCandidate, onClose, 
               <p className="text-indigo-400 text-xs font-semibold mt-1">Sub Agent: {candidate.sub_agents.full_name}</p>
             )}
           </div>
+
+          <CandidateRegistration
+            candidate={candidate}
+            role={profile?.role}
+            viewOnly={viewOnly}
+            onChange={patch => setCandidate(prev => ({ ...prev, ...patch }))}
+          />
 
           {!viewOnly && (<>
           <div className="flex gap-2 overflow-x-auto scrollbar-hide">
