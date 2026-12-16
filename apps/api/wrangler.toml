@@ -28,6 +28,7 @@ AUTO_FOLLOW_UP_CONSENT_COUNTRIES = ""
 # SUPABASE_ANON_KEY
 # RESEND_API_KEY
 # INTERNAL_SECRET
+# REGISTRATION_SECRET   same value as on the website's contact-form worker
 # Employer leads send through Zoho Mail (partnerships@bhuiyanworkforce.com):
 # Create the refresh token with scopes: ZohoMail.messages.ALL,ZohoMail.accounts.READ
 # ZOHO_CLIENT_ID
