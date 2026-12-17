@@ -2,6 +2,9 @@ import PropTypes from 'prop-types'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { X } from 'lucide-react'
+import { PREFERRED_COUNTRIES } from '../../lib/constants'
+import { visaProcess } from '../../lib/visaProcesses'
+
 
 const VISA_TYPES = ['Work Permit','Visit Visa','Student Visa','Business Visa','Tourist Visa','Other']
 
@@ -20,7 +23,11 @@ export default function AddVisaModal({ onClose, onSaved }) {
   useEffect(() => {
     if (!form.candidate_id) { setPassports([]); return }
     supabase.from('passports').select('id,passport_no').eq('candidate_id',form.candidate_id)
-      .then(({data})=>setPassports(data||[]))
+      .then(({data})=>{
+        setPassports(data||[])
+        // Also clears a passport left over from a previously selected candidate.
+        setForm(p=>({...p, passport_id: data?.length === 1 ? data[0].id : ''}))
+      })
   }, [form.candidate_id])
 
   // Fix: this never set created_by, unlike every other "create a record"
@@ -46,6 +53,7 @@ export default function AddVisaModal({ onClose, onSaved }) {
       deadline: form.deadline||null,
       notes: form.notes||null,
       status: 'draft',
+      step_key: 'documents',
       created_by: user.id,
     })
     if (err) { setError(err.message); setSaving(false); return }
@@ -86,9 +94,18 @@ export default function AddVisaModal({ onClose, onSaved }) {
             </label>
             <label className="flex flex-col gap-1">
               <span className="text-xs text-slate-500 font-semibold">Country *</span>
-              <input value={form.country} onChange={e=>set('country',e.target.value)} placeholder="e.g. Saudi Arabia" className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-slate-100 placeholder-slate-600 focus:outline-none focus:border-indigo-500"/>
+              <select value={form.country} onChange={e=>set('country',e.target.value)} className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-indigo-500">
+                <option value="">— Select Country —</option>
+                {PREFERRED_COUNTRIES.map(c=><option key={c} value={c}>{c}</option>)}
+              </select>
             </label>
           </div>
+          {form.country && (
+            <div className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-slate-400">
+              <p className="font-semibold text-slate-300 mb-1">{visaProcess(form.country).name} process</p>
+              <p>{visaProcess(form.country).steps.map(s=>s.label).join(' → ')}</p>
+            </div>
+          )}
           <label className="flex flex-col gap-1">
             <span className="text-xs text-slate-500 font-semibold">Deadline</span>
             <input type="date" value={form.deadline} onChange={e=>set('deadline',e.target.value)} className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-indigo-500"/>

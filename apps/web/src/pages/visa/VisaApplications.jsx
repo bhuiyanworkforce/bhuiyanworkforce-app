@@ -4,6 +4,7 @@ import { useAuth } from '../../context/AuthContext'
 import { Plus, Search, ChevronRight, AlertTriangle, RefreshCw } from 'lucide-react'
 import AddVisaModal from './AddVisaModal'
 import VisaDetail from './VisaDetail'
+import { visaStepLabel } from '../../lib/visaProcesses'
 import { ListSkeleton } from '../../components/Skeleton'
 
 const STATUS_COLOR = {
@@ -64,9 +65,11 @@ export default function VisaApplications() {
     }
   }
 
-  function handleUpdated(newStatus) {
-    setApps(prev => prev.map(a => a.id === selected.id ? { ...a, status: newStatus } : a))
-    setSelected(prev => ({ ...prev, status: newStatus }))
+  // patch is empty after a delete, so reload the list in that case.
+  function handleUpdated(patch) {
+    if (!patch) { fetchApps(); return }
+    setApps(prev => prev.map(a => a.id === selected.id ? { ...a, ...patch } : a))
+    setSelected(prev => ({ ...prev, ...patch }))
   }
 
   const filtered = apps.filter(a => {
@@ -161,7 +164,7 @@ export default function VisaApplications() {
                       </div>
                       <div className="flex flex-col items-end gap-1.5 flex-none">
                         <span className={"text-[10px] font-bold uppercase tracking-wide px-2 py-1 rounded-full " + (STATUS_COLOR[a.status] || 'bg-slate-700 text-slate-300')}>
-                          {a.status?.replace('_', ' ')}
+                          {visaStepLabel(a)}
                         </span>
                       </div>
                       <ChevronRight size={16} className="text-slate-600 flex-none"/>
