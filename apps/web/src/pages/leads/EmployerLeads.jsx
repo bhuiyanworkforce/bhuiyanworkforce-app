@@ -486,7 +486,7 @@ function QueueEmailsModal({ onClose, onDone }) {
             </>
           ) : (
             <>
-              <p className="text-slate-500 text-xs">Queues the saved first email of every vetted lead that has not been contacted or scheduled. 20 a day at most, one at a time, 9:00 to 11:45 AM in each employer&apos;s own time zone, Monday to Friday (Sunday to Thursday where the weekend is Friday and Saturday). Countries take turns within each day. Nothing is saved until you confirm.</p>
+              <p className="text-slate-500 text-xs">Queues the saved first email of every vetted lead that has not been contacted or scheduled. 20 a day at most, 9:00 to 11:45 AM in each employer&apos;s own time zone, Monday to Friday (Sunday to Thursday where the weekend is Friday and Saturday). Countries take turns within each day. Nothing is saved until you confirm.</p>
               {loading ? <p className="text-slate-500 text-sm">Planning…</p> : (
                 <>
                   <p className="text-slate-300 text-sm font-semibold">{plan.length} ready to schedule{plan.length ? `, ${groupByDay(plan).length} working day${groupByDay(plan).length === 1 ? '' : 's'}` : ''}</p>
