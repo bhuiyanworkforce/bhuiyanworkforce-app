@@ -2,7 +2,8 @@
 // Picks a send time for each queued lead:
 //   * 09:00 to 11:45 in the employer's own time zone, on a 15-minute grid
 //   * Monday to Friday (Sunday to Thursday where the weekend is Friday and Saturday)
-//   * at most `perDay` emails per Dhaka calendar day, never two at the same instant
+//   * at most `perDay` emails per Dhaka calendar day, at most MAX_PER_INSTANT at the same
+//     instant (the sender handles that many per run), and only once the single slots are full
 //   * countries take turns, so a day mixes countries instead of finishing one first
 // Pure functions, no I/O, so the plan can be previewed before anything is saved.
 
@@ -93,6 +94,7 @@ export function localToUtc(y, m, d, h, mi, tz) {
 }
 
 const SLOT_MINUTES = [0, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165]   // 09:00 to 11:45 local
+export const MAX_PER_INSTANT = 2
 const DAY_MS = 24 * 60 * 60 * 1000
 const DHAKA_OFFSET_MS = 6 * 60 * 60 * 1000
 
@@ -114,7 +116,8 @@ export function isValidSlot(tz, ms) {
  *           unplaced: [{ id, company_name, reason }] }
  */
 export function planSlots({ leads, taken = [], nowMs = Date.now(), perDay = 20, horizonDays = 60 }) {
-  const used = new Set(taken)
+  const used = new Map()            // instant -> emails already on it
+  for (const t of taken) used.set(t, (used.get(t) ?? 0) + 1)
   const dayCount = new Map()
   for (const t of taken) dayCount.set(dhakaDateKey(t), (dayCount.get(dhakaDateKey(t)) ?? 0) + 1)
 
@@ -155,11 +158,13 @@ export function planSlots({ leads, taken = [], nowMs = Date.now(), perDay = 20, 
         const slots = open.get(k)
         const q = queues.get(k)
         if (!slots || !q.leads.length) continue
-        const idx = slots.findIndex(t => !used.has(t) && (dayCount.get(dhakaDateKey(t)) ?? 0) < perDay)
+        const room = t => (dayCount.get(dhakaDateKey(t)) ?? 0) < perDay
+        let idx = slots.findIndex(t => !used.has(t) && room(t))
+        if (idx < 0) idx = slots.findIndex(t => used.get(t) < MAX_PER_INSTANT && room(t))
         if (idx < 0) { open.delete(k); continue }
-        const t = slots.splice(idx, 1)[0]
+        const t = slots[idx]
         const lead = q.leads.shift()
-        used.add(t)
+        used.set(t, (used.get(t) ?? 0) + 1)
         dayCount.set(dhakaDateKey(t), (dayCount.get(dhakaDateKey(t)) ?? 0) + 1)
         plan.push({ id: lead.id, company_name: lead.company_name, country: lead.country, tz: q.tz, sendAt: t })
         progressed = true
