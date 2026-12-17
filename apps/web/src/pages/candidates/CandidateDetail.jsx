@@ -6,6 +6,7 @@ import { X, Stamp, Receipt, Phone, Globe, Calendar, Paperclip, Trash2, ChevronDo
 import { useDropzone } from 'react-dropzone'
 import EditCandidateModal from './EditCandidateModal'
 import CandidateRegistration from './CandidateRegistration'
+import CandidateVisa from './CandidateVisa'
 import { Spinner } from '../../components/Skeleton'
 import { useAuth } from '../../hooks/useAuth'
 
@@ -591,6 +592,8 @@ export default function CandidateDetail({ candidate: initialCandidate, onClose, 
           />
 
           {!viewOnly && (<>
+          <CandidateVisa candidateId={candidate.id} />
+
           <div className="flex gap-2 overflow-x-auto scrollbar-hide">
             {['passports', 'invoices', 'documents'].map(t => (
               <button key={t} onClick={() => setTab(t)}
