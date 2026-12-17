@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Target, ChevronRight, CalendarClock, Reply, MailX } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { fetchAll } from '../lib/fetchAll'
 
 // Owner-only dashboard panel. The data is also protected by RLS on employer_leads;
 // the caller decides whether to render it.
@@ -16,13 +17,17 @@ export default function LeadsDueCard() {
   useEffect(() => {
     let alive = true
     async function load() {
-      const { data, error } = await supabase
-        .from('employer_leads')
-        .select('id, company_name, country, stage, next_follow_up, email_bounced')
-        .not('stage', 'in', '("won","lost")')
-        .eq('do_not_contact', false)
-        .limit(1000)
-      if (alive) setLeads(error || !Array.isArray(data) ? [] : data)
+      let data
+      try {
+        data = await fetchAll((from, to) => supabase
+          .from('employer_leads')
+          .select('id, company_name, country, stage, next_follow_up, email_bounced')
+          .not('stage', 'in', '("won","lost")')
+          .eq('do_not_contact', false)
+          .order('id')
+          .range(from, to))
+      } catch { data = [] }
+      if (alive) setLeads(data)
     }
     load()
     return () => { alive = false }
