@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js'
 import { escHtml, isValidEmail } from '../lib/emailUtils.js'
 import { planSlots, describeLocal, describeDhaka, dhakaDateKey, dhakaDayStartMs, isValidSlot, timeZoneForCountry, localParts, sendDaysFor, MAX_PER_INSTANT } from '../lib/sendSlots.js'
 import { buildFollowUp } from '../lib/followUpDraft.js'
+import { fetchAll } from '../lib/fetchAll.js'
 import { looksLikeAutoReply } from '../lib/autoReply.js'
 import { looksLikeRefusal, normalizeForMatch, optOutFooter, ALL_FOOTERS } from '../lib/optOut.js'
 
@@ -222,12 +223,15 @@ export async function runInboxCheck(env) {
   if (!zohoConfigured(env)) return { error: 'Zoho Mail is not configured on the server yet', status: 500 }
 
   const supabase = getSupabase(env)
-  const { data: leads, error: leadsErr } = await supabase
-    .from('employer_leads')
-    .select('id, contact_email, stage, first_contacted_at, do_not_contact, email_bounced')
-    .not('first_contacted_at', 'is', null)
-    .not('contact_email', 'is', null)
-  if (leadsErr) return { error: leadsErr.message, status: 500 }
+  let leads
+  try {
+    leads = await fetchAll((from, to) => supabase
+      .from('employer_leads')
+      .select('id, contact_email, stage, first_contacted_at, do_not_contact, email_bounced')
+      .not('first_contacted_at', 'is', null)
+      .not('contact_email', 'is', null)
+      .order('id').range(from, to))
+  } catch (e) { return { error: e.message, status: 500 } }
   const empty = { newReplies: 0, autoReplies: 0, optOuts: 0, bounces: 0, bouncesUnmatched: 0 }
   if (!leads || leads.length === 0) return empty
   const freshBounces = []
@@ -587,8 +591,11 @@ const countryKey = c => String(c ?? '').trim().toLowerCase()
 
 async function pausedCountries(supabase) {
   const since = new Date(Date.now() - BOUNCE_PAUSE_DAYS * 24 * 60 * 60 * 1000).toISOString()
-  const { data } = await supabase.from('employer_leads').select('country')
-    .eq('email_bounced', true).gte('email_bounced_at', since).limit(2000)
+  let data = []
+  try {
+    data = await fetchAll((from, to) => supabase.from('employer_leads').select('country')
+      .eq('email_bounced', true).gte('email_bounced_at', since).order('id').range(from, to))
+  } catch { /* treat as none paused, as before */ }
   const tally = new Map()
   for (const r of data ?? []) {
     const k = countryKey(r.country)
@@ -622,11 +629,11 @@ function dailyCap(env) {
 // Emails sent so far today (Dhaka) plus every email already scheduled.
 async function takenInstants(supabase) {
   const dayStartIso = new Date(dhakaDayStartMs(Date.now())).toISOString()
-  const [sentRes, schedRes] = await Promise.all([
-    supabase.from('employer_lead_activities').select('created_at').eq('kind', 'email_sent').not('summary', 'like', `${AUTO_SUMMARY_PREFIX}%`).gte('created_at', dayStartIso),
-    supabase.from('employer_leads').select('scheduled_send_at').not('scheduled_send_at', 'is', null).limit(5000),
-  ])
-  if (sentRes.error || schedRes.error) return null
+  let sentRes, schedRes
+  try {
+    sentRes = { data: await fetchAll((from, to) => supabase.from('employer_lead_activities').select('created_at').eq('kind', 'email_sent').not('summary', 'like', `${AUTO_SUMMARY_PREFIX}%`).gte('created_at', dayStartIso).order('id').range(from, to)) }
+    schedRes = { data: await fetchAll((from, to) => supabase.from('employer_leads').select('scheduled_send_at').not('scheduled_send_at', 'is', null).order('id').range(from, to)) }
+  } catch { return null }
   return [
     ...(sentRes.data ?? []).map(r => Date.parse(r.created_at)),
     ...(schedRes.data ?? []).map(r => Date.parse(r.scheduled_send_at)),
@@ -770,10 +777,12 @@ app.post('/scheduled-list', async (c) => {
     const sb = getSupabase(c.env)
     return c.json({ paused: [...(await pausedCountries(sb)).values()], failed: await recentFailures(sb), items: [] })
   }
-  const { data, error } = await getSupabase(c.env).from('employer_leads')
-    .select('id, company_name, country, scheduled_send_at, scheduled_subject')
-    .not('scheduled_send_at', 'is', null).order('scheduled_send_at', { ascending: true }).limit(2000)
-  if (error) return c.json({ error: error.message }, 500)
+  let data
+  try {
+    data = await fetchAll((from, to) => getSupabase(c.env).from('employer_leads')
+      .select('id, company_name, country, scheduled_send_at, scheduled_subject')
+      .not('scheduled_send_at', 'is', null).order('scheduled_send_at', { ascending: true }).order('id').range(from, to))
+  } catch (e) { return c.json({ error: e.message }, 500) }
   const supabase2 = getSupabase(c.env)
   const paused = [...(await pausedCountries(supabase2)).values()]
   const failed = await recentFailures(supabase2)
