@@ -2,6 +2,7 @@ import PropTypes from 'prop-types'
 import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
+import { fetchAll } from '../../lib/fetchAll'
 import { safeDelete, todayISO } from '../../lib/utils'
 import {
   Plus, Search, Target, X, ChevronRight, AlertTriangle, RefreshCw, Trash2,
@@ -1092,9 +1093,9 @@ export default function EmployerLeads() {
   const fetchLeads = useCallback(async () => {
     setError(null)
     try {
-      const { data, error: err } = await supabase.from('employer_leads').select('*').order('created_at', { ascending: false })
-      if (err) throw err
-      setLeads(data || [])
+      const data = await fetchAll((from, to) => supabase.from('employer_leads').select('*')
+        .order('created_at', { ascending: false }).order('id').range(from, to))
+      setLeads(data)
     } catch {
       setError('Failed to load leads. Tap refresh to try again.')
     } finally {

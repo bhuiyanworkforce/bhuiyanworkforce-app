@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import * as XLSX from 'xlsx'
 import { X, Upload } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
+import { fetchAll } from '../../lib/fetchAll'
 import { parseMarkdownLeads, guessCountryFromFileName } from './markdownLeads'
 
 const SOURCE_TYPES = ['registry', 'job_board', 'referral', 'event', 'website', 'other']
@@ -83,13 +84,11 @@ export default function ImportLeadsModal({ onClose, onImported }) {
       if (raw.length === 0) throw new Error('The first sheet has no rows')
       if (raw.length > 1000) throw new Error('Import up to 1000 rows at a time')
 
-      const [leadRes, empRes] = await Promise.all([
-        supabase.from('employer_leads').select('company_name, country'),
-        supabase.from('employers').select('company_name, country'),
+      const [leadRows, empRows] = await Promise.all([
+        fetchAll((from, to) => supabase.from('employer_leads').select('company_name, country').order('id').range(from, to)),
+        fetchAll((from, to) => supabase.from('employers').select('company_name, country').order('id').range(from, to)),
       ])
-      if (leadRes.error) throw leadRes.error
-      if (empRes.error) throw empRes.error
-      setExisting(new Set([...(leadRes.data ?? []), ...(empRes.data ?? [])].map(r => keyOf(r.company_name, r.country))))
+      setExisting(new Set([...leadRows, ...empRows].map(r => keyOf(r.company_name, r.country))))
 
       setRows(raw.map(mapRow))
       setFileName(file.name)
