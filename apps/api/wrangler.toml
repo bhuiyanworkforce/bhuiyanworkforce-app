@@ -11,6 +11,8 @@ API_URL     = "https://api.bhuiyanworkforce.com"
 #   "off" = nothing   "dry" = writes the follow-up as a note on the lead, sends nothing   "on" = sends
 # Start with "dry", read the notes, then switch to "on".
 AUTO_FOLLOW_UP = "on"
+# Fills days under the daily limit with newly added, vetted leads. "off" to stop it.
+AUTO_FILL_GAPS = "on"
 # AUTO_FOLLOW_UP_PER_RUN = "2"   # optional, max automatic follow-ups per run (1-10). Keep at 2 on the free plan
 # LEADS_SUMMARY_EMAIL = ""   # where the daily summary is emailed
 # Countries that need prior consent for business email: automatic follow-ups there only go to leads with
@@ -39,10 +41,10 @@ AUTO_FOLLOW_UP_CONSENT_COUNTRIES = ""
 # ZOHO_ACCOUNT_ID         looked up automatically when missing
 # LEADS_DAILY_EMAIL_LIMIT daily cap across all leads (default 20)
 
-# Every 4 hours: checks the partnerships inbox for replies, refusals and bounced emails.
+# Every 15 minutes: checks the partnerships inbox for replies, refusals and bounced emails, then fills gaps.
 # Every 15 minutes: sends employer emails the owner scheduled that are due.
 [triggers]
-crons = ["0 * * * *", "*/15 * * * *", "7,12,17 * * * *", "30 2 * * *"]
+crons = ["5,20,35,50 * * * *", "*/15 * * * *", "7,12,17 * * * *", "30 2 * * *"]
 
 # ── KV namespace for rate limiting ─────────────────────────────────────────────
 # FIX: Rate limiting was silently skipped because RATE_LIMIT_KV was not bound.
