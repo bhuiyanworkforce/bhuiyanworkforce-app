@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { createClient } from '@supabase/supabase-js'
 import { escHtml, isValidEmail } from '../lib/emailUtils.js'
-import { planSlots, describeLocal, describeDhaka, dhakaDateKey, dhakaDayStartMs, isValidSlot, timeZoneForCountry, localParts, sendDaysFor } from '../lib/sendSlots.js'
+import { planSlots, describeLocal, describeDhaka, dhakaDateKey, dhakaDayStartMs, isValidSlot, timeZoneForCountry, localParts, sendDaysFor, MAX_PER_INSTANT } from '../lib/sendSlots.js'
 import { buildFollowUp } from '../lib/followUpDraft.js'
 import { looksLikeAutoReply } from '../lib/autoReply.js'
 import { looksLikeRefusal, normalizeForMatch, optOutFooter, ALL_FOOTERS } from '../lib/optOut.js'
@@ -28,6 +28,11 @@ const SENDER_ADDRESS = 'partnerships@bhuiyanworkforce.com'
 const MAX_SCHEDULE_DAYS = 60        // how far ahead an email can be scheduled
 const MAX_SCHEDULED_PER_RUN = 2     // per run, keeps each run inside the Worker's call limit
 const STALE_SCHEDULE_HOURS = 24     // never send a scheduled email that is this late
+const MAX_BOUNCE_REPLACEMENTS_PER_DAY = 5   // extra sends allowed to make up for bounced ones
+const REPLACEMENT_DELAY_MINUTES = 8         // the next 15-minute send run picks it up
+const REPLACEMENT_SOURCE_DAYS = 30          // take the replacement from about this far ahead
+const REPLACEMENT_NOTE = 'Moved up to replace a bounced email'
+const AUTO_FILL_PER_RUN = 8                 // keeps a run inside the Worker's call limit
 
 app.onError((err, c) => {
   console.error('[leads] Unhandled error:', err?.message ?? err)
@@ -225,6 +230,7 @@ export async function runInboxCheck(env) {
   if (leadsErr) return { error: leadsErr.message, status: 500 }
   const empty = { newReplies: 0, autoReplies: 0, optOuts: 0, bounces: 0, bouncesUnmatched: 0 }
   if (!leads || leads.length === 0) return empty
+  const freshBounces = []
 
   const byEmail = new Map(leads.map(l => [l.contact_email.trim().toLowerCase(), l]))
   // A colleague at the same company may answer from another address. Match on the company domain
@@ -315,6 +321,7 @@ export async function runInboxCheck(env) {
         await supabase.from('employer_leads')
           .update({ email_bounced: true, email_bounced_at: new Date().toISOString(), next_follow_up: null }).eq('id', hit.id)
         hit.email_bounced = true
+        freshBounces.push(hit)
       }
       await supabase.from('employer_lead_activities').insert({
         lead_id: hit.id, kind: 'note',
@@ -357,6 +364,8 @@ export async function runInboxCheck(env) {
       out.optOuts += 1
     }
   }
+
+  if (freshBounces.length) out.replaced = await replaceBounced(supabase, freshBounces)
 
   return out
 }
@@ -429,7 +438,9 @@ async function sendLeadEmail(env, supabase, leadId, subject, text, actorId, opts
   const dailyLimit = opts.auto
     ? autoDailyCap(env)
     : Math.min(Number(env.LEADS_DAILY_EMAIL_LIMIT) || MAX_EMAILS_PER_DAY, MAX_EMAILS_PER_DAY)
-  if ((sentToday ?? 0) >= dailyLimit) {
+  // A bounced email did not use up its place: allow one more for each, up to a small maximum.
+  const extra = opts.auto ? 0 : await bouncedToday(supabase)
+  if ((sentToday ?? 0) >= dailyLimit + extra) {
     return { status: 429, error: `Daily limit of ${dailyLimit} ${opts.auto ? 'automatic follow-ups' : 'emails'} reached. Try again tomorrow.`, dailyLimitHit: true }
   }
   const sameIds = new Set((sameAddress ?? []).map(r => r.id))
@@ -691,7 +702,8 @@ app.post('/queue-emails', async (c) => {
   const pausedNow = await pausedCountries(supabase)
   const byId = new Map(eligible.filter(l => !pausedNow.has(countryKey(l.country))).map(l => [l.id, l]))
 
-  const used = new Set(taken)
+  const used = new Map()
+  for (const t of taken) used.set(t, (used.get(t) ?? 0) + 1)
   const dayCount = new Map()
   for (const t of taken) dayCount.set(dhakaDateKey(t), (dayCount.get(dhakaDateKey(t)) ?? 0) + 1)
 
@@ -707,7 +719,7 @@ app.post('/queue-emails', async (c) => {
     if (!tz || !Number.isFinite(ms) || ms < now + 5 * 60 * 1000 || ms > now + MAX_SCHEDULE_DAYS * 24 * 60 * 60 * 1000 || !isValidSlot(tz, ms)) {
       skipped.push({ company_name: name, reason: 'That send time is not an allowed slot. Preview again.' }); continue
     }
-    if (used.has(ms) || (dayCount.get(dhakaDateKey(ms)) ?? 0) >= perDay) {
+    if ((used.get(ms) ?? 0) >= MAX_PER_INSTANT || (dayCount.get(dhakaDateKey(ms)) ?? 0) >= perDay) {
       skipped.push({ company_name: name, reason: 'That slot or day is already full. Preview again.' }); continue
     }
     const subject = String(lead.draft_subject).trim()
@@ -716,7 +728,7 @@ app.post('/queue-emails', async (c) => {
       scheduled_body: String(lead.draft_body).trim(), scheduled_by: auth.profile.id,
     }).eq('id', lead.id).is('scheduled_send_at', null).is('first_contacted_at', null).select('id')
     if (updErr || !upd?.length) { skipped.push({ company_name: name, reason: 'Could not save the schedule' }); continue }
-    used.add(ms)
+    used.set(ms, (used.get(ms) ?? 0) + 1)
     dayCount.set(dhakaDateKey(ms), (dayCount.get(dhakaDateKey(ms)) ?? 0) + 1)
     done.push({ lead, ms, subject })
   }
@@ -913,6 +925,128 @@ app.post('/auto-vet', async (c) => {
     unchecked, remaining: remaining ?? 0,
   })
 })
+
+// ── Bounce replacement and gap filling ────────────────────────────────────────
+// When an email bounces, one already scheduled about a month ahead is moved up
+// to go out now. The place it leaves, and any other day under the daily limit up
+// to the last scheduled day, is filled by leads that have never been queued.
+async function bouncedToday(supabase) {
+  const { count } = await supabase.from('employer_leads').select('id', { count: 'exact', head: true })
+    .eq('email_bounced', true).gte('email_bounced_at', new Date(dhakaDayStartMs(Date.now())).toISOString())
+  return Math.min(count ?? 0, MAX_BOUNCE_REPLACEMENTS_PER_DAY)
+}
+
+// Is it a working day, 09:00 to 15:59, for this employer at `ms`?
+function officeOpen(tz, ms) {
+  const p = localParts(ms, tz)
+  return p.h >= 9 && p.h < 16 && sendDaysFor(tz).has(new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay())
+}
+
+async function replaceBounced(supabase, bounced) {
+  const now = Date.now()
+  // Only for emails sent in the last two days. An old bounce has no slot left to reuse.
+  const recent = bounced.filter(l => now - Date.parse(l.first_contacted_at) < 48 * 60 * 60 * 1000)
+  if (!recent.length) return 0
+
+  const { count: usedToday } = await supabase.from('employer_lead_activities')
+    .select('id', { count: 'exact', head: true })
+    .eq('kind', 'note').like('summary', `${REPLACEMENT_NOTE}%`)
+    .gte('created_at', new Date(dhakaDayStartMs(now)).toISOString())
+  const wanted = Math.min(recent.length, MAX_BOUNCE_REPLACEMENTS_PER_DAY - (usedToday ?? 0))
+  if (wanted <= 0) return 0
+
+  const { data: later, error } = await supabase.from('employer_leads')
+    .select('id, company_name, country, stage, scheduled_send_at')
+    .gt('scheduled_send_at', new Date(now + 24 * 60 * 60 * 1000).toISOString())
+    .order('scheduled_send_at', { ascending: true }).limit(1000)
+  if (error || !later?.length) return 0
+
+  const paused = await pausedCountries(supabase)
+  const target = now + REPLACEMENT_SOURCE_DAYS * 24 * 60 * 60 * 1000
+  const donors = later
+    .filter(l => timeZoneForCountry(l.country) && !paused.has(countryKey(l.country)) && !['replied', 'negotiating', 'won', 'lost'].includes(l.stage))
+    .sort((a, b) => Math.abs(Date.parse(a.scheduled_send_at) - target) - Math.abs(Date.parse(b.scheduled_send_at) - target))
+
+  const sendAt = now + REPLACEMENT_DELAY_MINUTES * 60 * 1000
+  const openNow = donors.filter(l => officeOpen(timeZoneForCountry(l.country), sendAt))
+  let picks = openNow.slice(0, wanted).map(l => ({ lead: l, at: sendAt }))
+
+  // Nobody is in office hours right now: use the employer's earliest free slot instead.
+  if (picks.length < wanted) {
+    const taken = await takenInstants(supabase)
+    if (taken) {
+      const rest = donors.filter(l => !openNow.includes(l)).slice(0, wanted - picks.length)
+      const { plan } = planSlots({ leads: rest, taken, perDay: MAX_EMAILS_PER_DAY, horizonDays: MAX_SCHEDULE_DAYS })
+      for (const p of plan) {
+        const lead = rest.find(l => l.id === p.id)
+        if (p.sendAt < Date.parse(lead.scheduled_send_at)) picks.push({ lead, at: p.sendAt })
+      }
+    }
+  }
+
+  let moved = 0
+  for (const { lead, at } of picks) {
+    const { data: upd } = await supabase.from('employer_leads')
+      .update({ scheduled_send_at: new Date(at).toISOString() })
+      .eq('id', lead.id).eq('scheduled_send_at', lead.scheduled_send_at).select('id')
+    if (!upd?.length) continue
+    await supabase.from('employer_lead_activities').insert({
+      lead_id: lead.id, kind: 'note',
+      summary: `${REPLACEMENT_NOTE}: now goes out ${describeLocal(at, timeZoneForCountry(lead.country))} their time.`,
+    })
+    moved += 1
+  }
+  return moved
+}
+
+// Fills days under the limit, up to the last day that already has a scheduled email.
+// Leads that were ever queued or scheduled before (including ones you cancelled)
+// are left alone. Switch off with AUTO_FILL_GAPS = "off".
+export async function runGapFill(env) {
+  const out = { filled: 0 }
+  if (String(env.AUTO_FILL_GAPS ?? 'on').toLowerCase() === 'off' || !zohoConfigured(env)) return out
+  const supabase = getSupabase(env)
+
+  const { data: lastRows, error: lastErr } = await supabase.from('employer_leads')
+    .select('scheduled_send_at, scheduled_by').not('scheduled_send_at', 'is', null)
+    .order('scheduled_send_at', { ascending: false }).limit(1)
+  if (lastErr) return { ...out, error: lastErr.message }
+  const last = lastRows?.[0]
+  if (!last?.scheduled_by) return out       // nothing queued, so there are no gaps to fill
+
+  const { data: leads, error: leadsErr } = await baseLeadQuery(supabase)
+    .eq('queued_once', false).order('created_at', { ascending: true }).limit(QUEUE_MAX_LEADS)
+  if (leadsErr) return { ...out, error: leadsErr.message }
+  if (!leads?.length) return out
+
+  const paused = await pausedCountries(supabase)
+  const eligible = eligibleLeads(leads).eligible.filter(l => !paused.has(countryKey(l.country)))
+  if (!eligible.length) return out
+  const taken = await takenInstants(supabase)
+  if (!taken) return { ...out, error: 'Could not read current sends' }
+
+  const endMs = dhakaDayStartMs(Date.parse(last.scheduled_send_at)) + 24 * 60 * 60 * 1000
+  const { plan } = planSlots({ leads: eligible, taken, perDay: dailyCap(env), horizonDays: (endMs - Date.now()) / (24 * 60 * 60 * 1000) })
+
+  const byId = new Map(eligible.map(l => [l.id, l]))
+  const notes = []
+  for (const p of plan.slice(0, AUTO_FILL_PER_RUN)) {
+    const lead = byId.get(p.id)
+    const subject = String(lead.draft_subject).trim()
+    const { data: upd } = await supabase.from('employer_leads').update({
+      scheduled_send_at: new Date(p.sendAt).toISOString(), scheduled_subject: subject,
+      scheduled_body: String(lead.draft_body).trim(), scheduled_by: last.scheduled_by,
+    }).eq('id', lead.id).is('scheduled_send_at', null).is('first_contacted_at', null).select('id')
+    if (!upd?.length) continue
+    notes.push({
+      lead_id: lead.id, kind: 'note', created_by: last.scheduled_by,
+      summary: `Email queued for ${describeLocal(p.sendAt, p.tz)}: ${subject.slice(0, 100)}`,
+    })
+  }
+  if (notes.length) await supabase.from('employer_lead_activities').insert(notes)
+  out.filled = notes.length
+  return out
+}
 
 // ── Scheduled runner ──────────────────────────────────────────────────────────
 // Called by the every-15-minutes cron in index.js. Each due email is claimed
