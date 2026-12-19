@@ -144,7 +144,7 @@ async function getZohoAccountId(env, token) {
   return zohoAccountId
 }
 
-async function sendViaZoho(env, { to, subject, html }) {
+async function sendViaZoho(env, { to, cc = null, subject, html }) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const token = await getZohoToken(env, attempt > 0)
     const accountId = await getZohoAccountId(env, token)
@@ -158,6 +158,7 @@ async function sendViaZoho(env, { to, subject, html }) {
       body: JSON.stringify({
         fromAddress: SENDER_ADDRESS,
         toAddress: to,
+        ...(cc ? { ccAddress: cc } : {}),
         subject,
         content: html,
         mailFormat: 'html',
@@ -227,7 +228,7 @@ export async function runInboxCheck(env) {
   try {
     leads = await fetchAll((from, to) => supabase
       .from('employer_leads')
-      .select('id, contact_email, stage, first_contacted_at, do_not_contact, email_bounced')
+      .select('id, contact_email, cc_email, stage, first_contacted_at, do_not_contact, email_bounced')
       .not('first_contacted_at', 'is', null)
       .not('contact_email', 'is', null)
       .order('id').range(from, to))
@@ -237,6 +238,11 @@ export async function runInboxCheck(env) {
   const freshBounces = []
 
   const byEmail = new Map(leads.map(l => [l.contact_email.trim().toLowerCase(), l]))
+  // A reply from the CC address belongs to the same lead.
+  for (const l of leads) {
+    const cc = String(l.cc_email ?? '').trim().toLowerCase()
+    if (cc && !byEmail.has(cc)) byEmail.set(cc, l)
+  }
   // A colleague at the same company may answer from another address. Match on the company domain
   // when exactly one lead uses it and it is not a free-mail domain.
   const domainOf = (addr) => (String(addr).split('@')[1] ?? '').trim().toLowerCase()
@@ -317,10 +323,33 @@ export async function runInboxCheck(env) {
     if (!byEmail.has(from) && (BOUNCE_FROM_RE.test(from) || BOUNCE_SUBJECT_RE.test(subjectNorm))) {
       if (BOUNCE_DELAY_RE.test(subjectNorm) || seenBounceIds.has(id)) continue
       const haystack = `${subject} ${summaryText}`.toLowerCase()
-      const hit = leads.find(l => haystack.includes(l.contact_email.trim().toLowerCase()))
+      const mentions = a => { const t = String(a ?? '').trim().toLowerCase(); return t !== '' && haystack.includes(t) }
+      const hit = leads.find(l => mentions(l.contact_email) || mentions(l.cc_email))
       seenBounceIds.add(id)
       if (!hit) { out.bouncesUnmatched += 1; continue }
       if (Number.isFinite(received) && received < Date.parse(hit.first_contacted_at)) continue
+      const mainBad = mentions(hit.contact_email)
+      const ccBad = mentions(hit.cc_email)
+      if (mainBad && ccBad) {
+        // The notice names both addresses (it often quotes the original headers), so it is not clear which one failed.
+        await supabase.from('employer_lead_activities').insert({
+          lead_id: hit.id, kind: 'note',
+          summary: `A bounce notice mentions both the main and the CC address. Check which one failed. [${id}]`,
+        })
+        out.bouncesUnmatched += 1
+        continue
+      }
+      if (ccBad) {
+        // Only the CC address failed: drop it, the main address still works.
+        await supabase.from('employer_leads').update({ cc_email: null }).eq('id', hit.id)
+        await supabase.from('employer_lead_activities').insert({
+          lead_id: hit.id, kind: 'note',
+          summary: `CC address ${hit.cc_email} bounced and was removed. The main address is unaffected. [${id}]`,
+        })
+        hit.cc_email = null
+        out.bounces += 1
+        continue
+      }
       if (!hit.email_bounced) {
         await supabase.from('employer_leads')
           .update({ email_bounced: true, email_bounced_at: new Date().toISOString(), next_follow_up: null }).eq('id', hit.id)
@@ -394,7 +423,7 @@ function validateEmailInput(subject, text) {
   return null
 }
 
-const LEAD_COLUMNS = 'id, company_name, country, contact_email, stage, vetting_status, registry_checked, auto_vetted, address_type, do_not_contact, first_contacted_at, email_bounced'
+const LEAD_COLUMNS = 'id, company_name, country, contact_email, cc_email, stage, vetting_status, registry_checked, auto_vetted, address_type, do_not_contact, first_contacted_at, email_bounced'
 
 function leadBlocker(lead) {
   if (lead.do_not_contact)              return { status: 409, error: 'This lead is marked do not contact' }
@@ -408,6 +437,36 @@ function leadBlocker(lead) {
 
 function autoDailyCap(env) {
   return Math.min(Number(env.AUTO_FOLLOW_UP_DAILY_LIMIT) || MAX_AUTO_FOLLOW_UPS_PER_DAY, MAX_AUTO_FOLLOW_UPS_PER_DAY)
+}
+
+// ── CC address helpers ────────────────────────────────────────────────────────
+const likeEscape = a => a.replace(/[\\%_]/g, c => `\\${c}`)
+
+// The CC address of a lead, only when it is a single valid address that differs from the main one.
+function validCc(lead) {
+  const cc = String(lead.cc_email ?? '').trim()
+  if (!cc || /[\s,;]/.test(cc) || !isValidEmail(cc)) return null
+  if (cc.toLowerCase() === String(lead.contact_email ?? '').trim().toLowerCase()) return null
+  return cc
+}
+
+// Ids of every lead that uses this address, as the main address or as the CC. null if the lookup failed.
+async function leadIdsUsingAddress(supabase, addr) {
+  const pattern = likeEscape(String(addr).trim())
+  const [asTo, asCc] = await Promise.all([
+    supabase.from('employer_leads').select('id').ilike('contact_email', pattern),
+    supabase.from('employer_leads').select('id').ilike('cc_email', pattern),
+  ])
+  if (asTo.error || asCc.error) return null
+  return [...new Set([...(asTo.data ?? []), ...(asCc.data ?? [])].map(r => r.id))]
+}
+
+// How many emails were sent from these leads. null if the lookup failed.
+async function emailsSentToLeads(supabase, ids) {
+  const { count, error } = await supabase.from('employer_lead_activities')
+    .select('id', { count: 'exact', head: true })
+    .eq('kind', 'email_sent').in('lead_id', [...new Set(ids)])
+  return error ? null : (count ?? 0)
 }
 
 async function sendLeadEmail(env, supabase, leadId, subject, text, actorId, opts = {}) {
@@ -435,10 +494,10 @@ async function sendLeadEmail(env, supabase, leadId, subject, text, actorId, opts
         .eq('kind', 'email_sent').gte('created_at', since)
       return opts.auto ? q.like('summary', `${AUTO_SUMMARY_PREFIX}%`) : q.not('summary', 'like', `${AUTO_SUMMARY_PREFIX}%`)
     })(),
-    // Every lead record that uses this same address, so a duplicate lead cannot be a way around the cap.
-    supabase.from('employer_leads').select('id').ilike('contact_email', addr.replace(/[\\%_]/g, c => `\\${c}`)),
+    // Every lead record that uses this same address (as To or as CC), so a duplicate lead cannot be a way around the cap.
+    leadIdsUsingAddress(supabase, addr),
   ])
-  if (dayErr || addrErr) return { status: 500, error: 'Could not check send limits' }
+  if (dayErr || !sameAddress) return { status: 500, error: 'Could not check send limits' }
   const dailyLimit = opts.auto
     ? autoDailyCap(env)
     : Math.min(Number(env.LEADS_DAILY_EMAIL_LIMIT) || MAX_EMAILS_PER_DAY, MAX_EMAILS_PER_DAY)
@@ -447,21 +506,28 @@ async function sendLeadEmail(env, supabase, leadId, subject, text, actorId, opts
   if ((sentToday ?? 0) >= dailyLimit + extra) {
     return { status: 429, error: `Daily limit of ${dailyLimit} ${opts.auto ? 'automatic follow-ups' : 'emails'} reached. Try again tomorrow.`, dailyLimitHit: true }
   }
-  const sameIds = new Set((sameAddress ?? []).map(r => r.id))
-  sameIds.add(lead.id)
-  const { count: sentToAddress, error: cntErr } = await supabase.from('employer_lead_activities')
-    .select('id', { count: 'exact', head: true })
-    .eq('kind', 'email_sent').in('lead_id', [...sameIds])
-  if (cntErr) return { status: 500, error: 'Could not check send limits' }
+  const sentToAddress = await emailsSentToLeads(supabase, [...sameAddress, lead.id])
+  if (sentToAddress === null) return { status: 500, error: 'Could not check send limits' }
   if ((sentToAddress ?? 0) >= MAX_EMAILS_PER_ADDRESS) {
     return { status: 429, error: `Already sent ${MAX_EMAILS_PER_ADDRESS} emails to this address (the first email and one follow-up). No further emails will be sent to it. Use WhatsApp or a phone call instead.` }
+  }
+
+  // CC: the lead's second address, if it has a valid one. It follows the same two-emails cap as the main
+  // address. If it has used up its place it is left off, and the email still goes to the main address.
+  let cc = validCc(lead)
+  let ccSkipped = null
+  if (cc) {
+    const ccLeadIds = await leadIdsUsingAddress(supabase, cc)
+    const sentToCc = ccLeadIds ? await emailsSentToLeads(supabase, [...ccLeadIds, lead.id]) : null
+    if (sentToCc === null) return { status: 500, error: 'Could not check send limits' }
+    if (sentToCc >= MAX_EMAILS_PER_ADDRESS) { ccSkipped = `${cc} already received ${MAX_EMAILS_PER_ADDRESS} emails`; cc = null }
   }
 
   const fullText = `${text}\n\n${optOutFooter(lead.country, text)}`
 
   let sent
   try {
-    sent = await sendViaZoho(env, { to: lead.contact_email, subject, html: textToHtml(fullText) })
+    sent = await sendViaZoho(env, { to: lead.contact_email, cc, subject, html: textToHtml(fullText) })
   } catch (err) {
     console.error('[leads] Zoho send failed:', err?.message ?? err)
     return { status: 502, error: err?.message ?? 'Email provider rejected the message' }
@@ -474,7 +540,7 @@ async function sendLeadEmail(env, supabase, leadId, subject, text, actorId, opts
   const setFollowUp = !['won', 'lost'].includes(lead.stage) && !sequenceDone
 
   const { error: actErr } = await supabase.from('employer_lead_activities').insert({
-    lead_id: lead.id, kind: 'email_sent', summary: `${opts.auto ? AUTO_SUMMARY_PREFIX : 'Email sent:'} ${subject}`, body: text, created_by: actorId,
+    lead_id: lead.id, kind: 'email_sent', summary: `${opts.auto ? AUTO_SUMMARY_PREFIX : 'Email sent:'} ${subject}${cc ? ` (CC ${cc})` : ''}`, body: text, created_by: actorId,
   })
   const { error: updErr } = await supabase.from('employer_leads').update({
     last_contacted_at: now,
@@ -483,6 +549,12 @@ async function sendLeadEmail(env, supabase, leadId, subject, text, actorId, opts
     ...(setFollowUp ? { next_follow_up: followUp } : {}),
     ...(sequenceDone ? { next_follow_up: null } : {}),
   }).eq('id', lead.id)
+
+  if (ccSkipped) {
+    await supabase.from('employer_lead_activities').insert({
+      lead_id: lead.id, kind: 'note', summary: `CC left off this email: ${ccSkipped}. It went to the main address only.`,
+    })
+  }
 
   if (sequenceDone) {
     await supabase.from('employer_lead_activities').insert({
@@ -817,14 +889,14 @@ app.post('/:id/email-preview', async (c) => {
   const auth = await getOwner(c)
   if (auth.error) return c.json({ error: auth.error }, auth.status)
   const { data: lead, error } = await getSupabase(c.env).from('employer_leads')
-    .select('company_name, country, contact_email, scheduled_subject, scheduled_body, draft_subject, draft_body')
+    .select('company_name, country, contact_email, cc_email, scheduled_subject, scheduled_body, draft_subject, draft_body')
     .eq('id', c.req.param('id')).maybeSingle()
   if (error) return c.json({ error: error.message }, 500)
   if (!lead) return c.json({ error: 'Lead not found' }, 404)
   const subject = String(lead.scheduled_subject ?? lead.draft_subject ?? '').trim()
   const text = String(lead.scheduled_body ?? lead.draft_body ?? '').trim()
   if (!subject || !text) return c.json({ error: 'This lead has no saved email' }, 404)
-  return c.json({ to: lead.contact_email, subject, body: `${text}\n\n${optOutFooter(lead.country, text)}` })
+  return c.json({ to: lead.contact_email, cc: validCc(lead), subject, body: `${text}\n\n${optOutFooter(lead.country, text)}` })
 })
 
 // ── POST /api/v1/leads/cancel-all-scheduled ───────────────────────────────────
