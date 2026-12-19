@@ -174,12 +174,23 @@ bhuiyanworkforce.com`
   return { subject, body }
 }
 
+// ── CC address check ───────────────────────────────────────────────────────────
+// Returns a message when the CC is not usable, '' when it is fine or empty.
+function ccEmailProblem(cc, main) {
+  const c = String(cc ?? '').trim()
+  if (!c) return ''
+  if (!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(c)) return 'The CC address is not a valid email address'
+  if (!String(main ?? '').trim()) return 'Add the main contact email before a CC address'
+  if (c.toLowerCase() === String(main).trim().toLowerCase()) return 'The CC address is the same as the main address'
+  return ''
+}
+
 // ── Add lead ───────────────────────────────────────────────────────────────────
 function emptyForm() {
   return {
     company_name: '', country: '', industry: '', website: '',
     source_type: 'registry', source_url: '',
-    contact_name: '', contact_role: '', contact_email: '', contact_phone: '',
+    contact_name: '', contact_role: '', contact_email: '', cc_email: '', contact_phone: '',
     roles_needed: '', notes: '',
   }
 }
@@ -194,6 +205,8 @@ function AddLeadModal({ onClose, onSaved }) {
   async function handleSave() {
     if (!form.company_name.trim()) { setError('Company name is required'); return }
     if (!form.source_url.trim()) { setError('Add the link where you found this company'); return }
+    const ccProblem = ccEmailProblem(form.cc_email, form.contact_email)
+    if (ccProblem) { setError(ccProblem); return }
     setSaving(true)
     const { data: { session } } = await supabase.auth.getSession()
     const user = session?.user
@@ -253,6 +266,7 @@ function AddLeadModal({ onClose, onSaved }) {
             {field('contact_role', 'Contact role', { placeholder: 'e.g. HR manager' })}
           </div>
           {field('contact_email', 'Contact email', { type: 'email', placeholder: 'Business address from their own site' })}
+          {field('cc_email', 'CC email (optional)', { type: 'email', placeholder: 'A second address at the same company' })}
           {field('contact_phone', 'Contact phone', { placeholder: 'With country code' })}
           {field('roles_needed', 'Roles they hire for')}
           <label className="flex flex-col gap-1">
@@ -687,7 +701,7 @@ function EmailModal({ lead, onClose, onSent }) {
               <button type="button" onClick={handleCancelSchedule} disabled={sending} className="text-xs font-bold text-amber-300 underline shrink-0 disabled:opacity-50">Cancel it</button>
             </div>
           )}
-          <p className="text-slate-500 text-xs">From partnerships@bhuiyanworkforce.com to {lead.contact_email}. {lead.first_contacted_at ? 'This is a short follow-up. ' : lead.draft_body ? 'This is the email saved with the lead. ' : ''}Read it once more before you send. An opt-out line is added automatically.</p>
+          <p className="text-slate-500 text-xs">From partnerships@bhuiyanworkforce.com to {lead.contact_email}{lead.cc_email ? `, CC ${lead.cc_email}` : ''}. {lead.first_contacted_at ? 'This is a short follow-up. ' : lead.draft_body ? 'This is the email saved with the lead. ' : ''}Read it once more before you send. An opt-out line is added automatically.</p>
           <label className="flex flex-col gap-1">
             <span className="text-xs text-slate-500 font-semibold">Subject</span>
             <input value={subject} onChange={e => setSubject(e.target.value)} maxLength={150} className={inputClass} />
@@ -722,6 +736,7 @@ EmailModal.propTypes = {
     id: PropTypes.string.isRequired,
     company_name: PropTypes.string.isRequired,
     contact_email: PropTypes.string,
+    cc_email: PropTypes.string,
     contact_name: PropTypes.string,
     country: PropTypes.string,
     draft_subject: PropTypes.string,
@@ -743,6 +758,7 @@ function LeadDetail({ lead, onClose, onChanged }) {
   const [showEmail, setShowEmail] = useState(false)
   const [busy, setBusy] = useState(false)
   const [fixedEmail, setFixedEmail] = useState('')
+  const [ccEmail, setCcEmail] = useState(lead.cc_email || '')
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   useEscape(onClose)
@@ -806,6 +822,17 @@ function LeadDetail({ lead, onClose, onChanged }) {
       { kind: 'note', summary: `Email address corrected to ${email}` }
     )
     setFixedEmail('')
+  }
+
+  async function saveCc() {
+    const value = ccEmail.trim()
+    const problem = ccEmailProblem(value, lead.contact_email)
+    if (problem) { setError(problem); return }
+    if (value === (lead.cc_email || '')) return
+    await update(
+      { cc_email: value || null },
+      { kind: 'note', summary: value ? `CC address set to ${value}` : `CC address ${lead.cc_email} removed` }
+    )
   }
 
   async function openWhatsApp() {
@@ -881,6 +908,16 @@ function LeadDetail({ lead, onClose, onChanged }) {
               <p className="text-slate-200 text-sm font-semibold break-words">{f.v}</p>
             </div>
           ))}
+          <div className="min-w-0 col-span-2">
+            <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-0.5">CC (gets a copy of every email)</p>
+            <div className="flex gap-2">
+              <label htmlFor="cc-email" className="sr-only">CC email address</label>
+              <input id="cc-email" type="email" value={ccEmail} onChange={e => setCcEmail(e.target.value)} placeholder="Second address at the same company"
+                className="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+              <button type="button" onClick={saveCc} disabled={busy || ccEmail.trim() === (lead.cc_email || '')}
+                className="bg-slate-700 text-white px-3 py-2 rounded-lg text-sm font-bold disabled:opacity-40">Save</button>
+            </div>
+          </div>
           <div className="min-w-0">
             <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-0.5">Source</p>
             {lead.source_url
@@ -1049,6 +1086,7 @@ LeadDetail.propTypes = {
     contact_name: PropTypes.string,
     contact_role: PropTypes.string,
     contact_email: PropTypes.string,
+    cc_email: PropTypes.string,
     contact_phone: PropTypes.string,
     roles_needed: PropTypes.string,
     source_type: PropTypes.string,

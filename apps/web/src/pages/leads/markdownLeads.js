@@ -162,6 +162,7 @@ const FILE_COUNTRIES = [
   ['moldova', 'Moldova'], ['malaysia', 'Malaysia'], ['singapore', 'Singapore'], ['maldives', 'Maldives'],
   ['seychelles', 'Seychelles'], ['mauritius', 'Mauritius'], ['qatar', 'Qatar'], ['kuwait', 'Kuwait'],
   ['oman', 'Oman'], ['bahrain', 'Bahrain'], ['jordan', 'Jordan'],
+  ['fiji', 'Fiji'], ['mongolia', 'Mongolia'],
 ]
 
 export function guessCountryFromFileName(fileName) {

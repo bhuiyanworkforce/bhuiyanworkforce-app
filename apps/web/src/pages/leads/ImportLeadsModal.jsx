@@ -5,48 +5,13 @@ import { X, Upload } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { fetchAll } from '../../lib/fetchAll'
 import { parseMarkdownLeads, guessCountryFromFileName } from './markdownLeads'
+import { rowsFromSheets } from './workbookLeads'
+import { KNOWN_KEYS, mapRow, keyOf, looksLikeEmail, classifyRows } from './leadImport'
 
 const SOURCE_TYPES = ['registry', 'job_board', 'referral', 'event', 'website', 'other']
 const BATCH = 50
 
-// Header aliases, matched after lowercasing and stripping non-letters/digits.
-const ALIASES = {
-  company_name:  ['company', 'companyname', 'businessname', 'employer', 'organisation', 'organization'],
-  country:       ['country'],
-  industry:      ['industry', 'sector'],
-  website:       ['website', 'web', 'site', 'url'],
-  contact_name:  ['contactname', 'contactperson', 'person'],
-  contact_role:  ['contactrole', 'role', 'title', 'position', 'jobtitle'],
-  contact_email: ['email', 'contactemail', 'emailaddress', 'sendtoemail', 'sendto'],
-  contact_phone: ['phone', 'contactphone', 'mobile', 'phonenumber', 'whatsapp', 'phonefromsheet'],
-  roles_needed:  ['rolesneeded', 'roles', 'vacancies', 'positions'],
-  source_url:    ['sourceurl', 'source', 'sourcelink', 'link'],
-  notes:         ['notes', 'note', 'remarks'],
-  draft_subject: ['subjectgreek', 'subject', 'emailsubject', 'draftsubject'],
-  draft_body:    ['emailgreek', 'emailbody', 'draftbody', 'body', 'message'],
-}
-
 const inputClass = 'bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-slate-100 placeholder-slate-600 focus:outline-none focus:border-indigo-500'
-
-const KNOWN_KEYS = new Set(Object.values(ALIASES).flat())
-
-function norm(h) { return String(h ?? '').toLowerCase().replace(/[^a-z0-9]/g, '') }
-function clean(v) { const s = String(v ?? '').trim(); return s || null }
-function keyOf(name, country) { return `${String(name).trim().toLowerCase()}|${String(country ?? '').trim().toLowerCase()}` }
-function looksLikeEmail(v) { const s = String(v ?? ''); const at = s.indexOf('@'); return at > 0 && s.lastIndexOf('.') > at + 1 && !s.includes(' ') }
-
-function mapRow(raw) {
-  const byHeader = {}
-  for (const [h, v] of Object.entries(raw)) byHeader[norm(h)] = v
-  const out = {}
-  for (const [field, names] of Object.entries(ALIASES)) {
-    const hit = names.find(n => byHeader[n] !== undefined && String(byHeader[n]).trim() !== '')
-    out[field] = hit ? clean(byHeader[hit]) : null
-  }
-  // A cell can hold several numbers ("+30 123; +30 456"). Keep the first one.
-  if (out.contact_phone) out.contact_phone = clean(out.contact_phone.split(/[;,/]/)[0])
-  return out
-}
 
 export default function ImportLeadsModal({ onClose, onImported }) {
   const [rows, setRows] = useState(null)        // parsed, unclassified rows
@@ -78,8 +43,11 @@ export default function ImportLeadsModal({ onClose, onImported }) {
       } else {
         const buffer = await file.arrayBuffer()
         const workbook = XLSX.read(buffer, { type: 'array' })
-        const sheet = workbook.Sheets[workbook.SheetNames[0]]
-        raw = XLSX.utils.sheet_to_json(sheet, { defval: '' })
+        // The first sheet is the lead list; a later sheet with To / Subject / Email columns supplies the drafts.
+        raw = rowsFromSheets(workbook.SheetNames.map(name => ({
+          name,
+          rows: XLSX.utils.sheet_to_json(workbook.Sheets[name], { defval: '' }),
+        })))
       }
       if (raw.length === 0) throw new Error('The first sheet has no rows')
       if (raw.length > 1000) throw new Error('Import up to 1000 rows at a time')
@@ -103,24 +71,13 @@ export default function ImportLeadsModal({ onClose, onImported }) {
   }
 
   // Classify on every render so changing the default source updates the counts.
-  const seen = new Set()
-  const classified = (rows ?? []).map(r => {
-    if (!r.company_name) return { r, status: 'skip', reason: 'no company name' }
-    const country = r.country || clean(defaultCountry)
-    const key = keyOf(r.company_name, country)
-    // Duplicates are checked first, so a company you already added is reported as a
-    // duplicate even when this file gives it no source.
-    if (existing.has(key)) return { r, status: 'dup', reason: 'already in leads or employers' }
-    if (seen.has(key)) return { r, status: 'dup', reason: 'repeated in this file' }
-    const source_url = r.source_url || clean(defaultSource)
-    if (!source_url) return { r, status: 'skip', reason: 'no source' }
-    seen.add(key)
-    return { r: { ...r, source_url, country }, status: 'new', reason: '' }
-  })
+  const classified = classifyRows(rows ?? [], { existing, defaultCountry, defaultSource })
   const fresh = classified.filter(x => x.status === 'new')
   const dups = classified.filter(x => x.status === 'dup').length
+  const ccAdded = classified.filter(x => x.status === 'cc').length
   const skipped = classified.filter(x => x.status === 'skip')
   const noSource = skipped.filter(x => x.reason === 'no source').length
+  const noName = skipped.filter(x => x.reason === 'no company name').length
   const droppedEmails = fresh.filter(x => x.r.contact_email && !looksLikeEmail(x.r.contact_email)).length
 
   async function handleImport() {
@@ -131,9 +88,11 @@ export default function ImportLeadsModal({ onClose, onImported }) {
       const user = session?.user
       if (!user) throw new Error('Your session has expired. Please log in again.')
 
-      const payload = fresh.map(({ r }) => ({
+      const payload = fresh.map(({ r: { cc_email, ...r } }) => ({
         ...r,
         contact_email: looksLikeEmail(r.contact_email) ? r.contact_email.toLowerCase() : null,
+        // cc_email is only sent when there is one, so imports without a CC do not depend on the new column.
+        ...(looksLikeEmail(cc_email) && looksLikeEmail(r.contact_email) ? { cc_email: cc_email.toLowerCase() } : {}),
         source_type: sourceType,
         created_by: user.id,
       }))
@@ -183,7 +142,7 @@ export default function ImportLeadsModal({ onClose, onImported }) {
               <p className="text-slate-500 text-xs">
                 Upload an Excel, CSV or Markdown (.md) file. Excel and CSV need a header row. Markdown can be a table, one "## Company" heading per lead with "Email:" and "Body:" lines, or numbered "## 1. email" sections with To and Subject lines. The country is guessed from the file name if you leave it blank. Recognised columns: company, country, industry, website,
                 contact name, role, email (or "Send to (email)"), phone, roles needed, source, notes, and an optional email subject and body saved as the draft. Every lead needs a source, either in its row or in the box below.
-                Companies already in Leads or Employers are skipped.
+                Companies already in Leads or Employers are skipped. A second address at the same company in the file becomes that lead's CC.
               </p>
 
               <label className="flex flex-col gap-1">
@@ -210,7 +169,8 @@ export default function ImportLeadsModal({ onClose, onImported }) {
                 <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 text-sm flex flex-col gap-1">
                   <p className="text-slate-200"><span className="font-bold text-emerald-400">{fresh.length}</span> ready to add</p>
                   <p className="text-slate-400">{dups} duplicate{dups === 1 ? '' : 's'} skipped</p>
-                  <p className="text-slate-400">{skipped.length} skipped for missing data{noSource > 0 ? ` (${noSource} have no source)` : ''}</p>
+                  {ccAdded > 0 && <p className="text-slate-400">{ccAdded} second address{ccAdded === 1 ? '' : 'es'} at the same company will be added as CC</p>}
+                  <p className="text-slate-400">{skipped.length} skipped for missing data{skipped.length > 0 ? ` (${[noSource > 0 && `${noSource} have no source`, noName > 0 && `${noName} have no company name`].filter(Boolean).join(', ')})` : ''}</p>
                   {droppedEmails > 0 && <p className="text-amber-400">{droppedEmails} invalid email{droppedEmails === 1 ? '' : 's'} will be left blank</p>}
                 </div>
               )}
