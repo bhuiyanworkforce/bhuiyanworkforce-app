@@ -5,7 +5,7 @@ import notifications from './routes/notifications.js'
 import passports from './routes/passports.js'
 import users from './routes/users.js'
 import registrations from './routes/registrations.js'
-import leads, { runInboxCheck, runGapFill, runScheduledSends, runAutoFollowUps, runDailySummary } from './routes/leads.js'
+import leads, { runInboxCheck, runDayTopUp, runGapFill, runScheduledSends, runAutoFollowUps, runDailySummary } from './routes/leads.js'
 
 const app = new Hono()
 
@@ -29,7 +29,7 @@ export default {
   fetch: app.fetch,
   // Two cron schedules in wrangler.toml:
   //   */15 * * * *  sends scheduled employer emails that are due
-  //   5,20,35,50 * * * *  checks the inbox (replies, refusals, bounces), then fills schedule gaps
+  //   5,20,35,50 * * * *  checks the inbox (replies, refusals, bounces), tops each day back up to 20, then fills schedule gaps
   //   30 2 * * *    daily follow-up summary to the owner (08:30 Dhaka)
   //   7,12,17 * * * *  sends due automatic follow-ups (recipient local time 12:00-17:00)
   async scheduled(event, env, ctx) {
@@ -64,6 +64,9 @@ export default {
       runInboxCheck(env)
         .then(r => console.log('[leads] scheduled inbox check', JSON.stringify(r)))
         .catch(err => console.error('[leads] scheduled inbox check failed:', err?.message ?? err))
+        .then(() => runDayTopUp(env))
+        .then(r => { if (r.moved || r.realigned || r.error) console.log('[leads] day top-up', JSON.stringify(r)) })
+        .catch(err => console.error('[leads] day top-up failed:', err?.message ?? err))
         .then(() => runGapFill(env))
         .then(r => { if (r.filled || r.error) console.log('[leads] gap fill', JSON.stringify(r)) })
         .catch(err => console.error('[leads] gap fill failed:', err?.message ?? err))
