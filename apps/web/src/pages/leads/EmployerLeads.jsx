@@ -6,10 +6,11 @@ import { fetchAll } from '../../lib/fetchAll'
 import { safeDelete, todayISO } from '../../lib/utils'
 import {
   Plus, Search, Target, X, ChevronRight, AlertTriangle, RefreshCw, Trash2,
-  Mail, MessageCircle, ShieldCheck, ArrowRightCircle, Ban, CalendarClock, Upload, Reply, Inbox, ChevronLeft,
+  Mail, MessageCircle, ShieldCheck, ArrowRightCircle, Ban, CalendarClock, Upload, Reply, Inbox, ChevronLeft, Download,
 } from 'lucide-react'
 import { ListSkeleton } from '../../components/Skeleton'
 import ImportLeadsModal from './ImportLeadsModal'
+import { exportLeadSection, exportScheduledSection } from './leadExport'
 
 const API_BASE = import.meta.env.VITE_API_URL ?? 'https://api.bhuiyanworkforce.com'
 
@@ -19,6 +20,45 @@ const VETTING = ['pending', 'passed', 'hold', 'refused']
 const ADDRESS_TYPES = ['unknown', 'commercial', 'residential']
 
 const CONVERT_STAGES = ['replied', 'negotiating', 'won']
+
+// Names used in the download file name and message for each section of the list.
+const SECTION_NAMES = {
+  all: 'All leads', due: 'Follow-ups due', replies: 'Replies', bounced: 'Bounced', call_list: 'WhatsApp list',
+  needs_review: 'Needs review', flagged_passed: 'Passed after flag', held: 'Held', scheduled: 'Scheduled',
+}
+
+// A button that builds a download and shows the result or the error next to it.
+function DownloadButton({ label, disabled, onDownload }) {
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  async function run() {
+    setBusy(true)
+    setMsg('')
+    try {
+      const r = await onDownload()
+      setMsg(`Downloaded ${r.leads} lead${r.leads === 1 ? '' : 's'} and ${r.activities} history entr${r.activities === 1 ? 'y' : 'ies'}.`)
+    } catch (err) {
+      setMsg(`Download failed: ${err?.message ?? 'unknown error'}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="flex items-center gap-3 flex-wrap">
+      <button type="button" onClick={run} disabled={busy || disabled}
+        className="flex items-center gap-2 text-xs font-bold text-slate-200 bg-slate-800 border border-slate-700 px-3 py-2 rounded-xl disabled:opacity-40">
+        <Download size={14} /> {busy ? 'Preparing…' : label}
+      </button>
+      {msg && <p role="status" className="text-slate-400 text-xs">{msg}</p>}
+    </div>
+  )
+}
+
+DownloadButton.propTypes = {
+  label: PropTypes.string.isRequired,
+  disabled: PropTypes.bool,
+  onDownload: PropTypes.func.isRequired,
+}
 
 // Paging for the main list. The choice is remembered on this device.
 const PAGE_SIZES = [10, 25, 50, 100]
@@ -554,7 +594,7 @@ QueueEmailsModal.propTypes = {
 }
 
 // ── Scheduled list ────────────────────────────────────────────────────────────
-function ScheduledList({ onChanged }) {
+function ScheduledList({ onChanged, leads }) {
   const [items, setItems] = useState([])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -602,6 +642,8 @@ function ScheduledList({ onChanged }) {
   return (
     <div className="flex flex-col gap-3">
       {error && <p className="text-red-400 text-sm bg-red-500/10 px-4 py-2 rounded-xl">{error}</p>}
+      <DownloadButton label="Download scheduled emails" disabled={items.length === 0 && failed.length === 0 && paused.length === 0}
+        onDownload={() => exportScheduledSection({ supabase, items, failed, paused, leads, today: todayISO() })} />
       {paused.length > 0 && (
         <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl px-4 py-3 flex flex-col gap-1">
           <p className="text-amber-300 text-sm font-semibold">Sending paused for {paused.map(p => `${p.country} (${p.count} of ${p.sent ?? p.count} bounced)`).join(', ')}</p>
@@ -649,7 +691,7 @@ function ScheduledList({ onChanged }) {
   )
 }
 
-ScheduledList.propTypes = { onChanged: PropTypes.func.isRequired }
+ScheduledList.propTypes = { onChanged: PropTypes.func.isRequired, leads: PropTypes.array.isRequired }
 
 
 // ── Email composer ─────────────────────────────────────────────────────────────
@@ -1309,6 +1351,13 @@ export default function EmployerLeads() {
         ))}
       </div>
 
+      {!error && !loading && stageFilter !== 'scheduled' && (
+        <DownloadButton
+          label={`Download ${SECTION_NAMES[stageFilter] ?? stageFilter} (${filtered.length})`}
+          disabled={filtered.length === 0}
+          onDownload={() => exportLeadSection({ supabase, section: SECTION_NAMES[stageFilter] ?? stageFilter, leads: filtered, today: todayISO() })} />
+      )}
+
       {error ? (
         <div className="flex flex-col items-center justify-center py-12 gap-3">
           <AlertTriangle size={28} className="text-red-400" />
@@ -1316,7 +1365,7 @@ export default function EmployerLeads() {
           <button type="button" onClick={handleRefresh} className="bg-indigo-500 text-white font-bold px-5 py-2.5 rounded-xl text-sm">Retry</button>
         </div>
       ) : stageFilter === 'scheduled' ? (
-        <ScheduledList onChanged={() => fetchLeads()} />
+        <ScheduledList onChanged={() => fetchLeads()} leads={leads} />
       ) : loading ? (
         <ListSkeleton rows={4} hasSearch={false} hasTabs={false} />
       ) : (
