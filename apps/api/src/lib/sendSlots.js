@@ -2,6 +2,7 @@
 // Picks a send time for each queued lead:
 //   * 09:00 to 11:45 in the employer's own time zone, on a 15-minute grid
 //   * Monday to Friday (Sunday to Thursday where the weekend is Friday and Saturday)
+//   * Arab countries and Georgia: Saturday and Sunday ONLY (owner decision, 19 Dec 2026)
 //   * at most `perDay` emails per Dhaka calendar day, at most MAX_PER_INSTANT at the same
 //     instant (the sender handles that many per run), and only once the single slots are full
 //   * countries take turns, so a day mixes countries instead of finishing one first
@@ -49,6 +50,13 @@ const FRI_SAT_WEEKEND_TZ = new Set([
   'Asia/Amman', 'Asia/Baghdad', 'Asia/Jerusalem', 'Africa/Cairo', 'Africa/Tripoli', 'Indian/Maldives',
 ])
 
+// Arab countries, and Georgia (added by the owner), send on Saturday and Sunday only, whatever their
+// own working week. Keyed by time zone, which is how every country in COUNTRY_TZ above is resolved.
+const ARAB_TZ = new Set([
+  'Asia/Tbilisi', 'Asia/Dubai', 'Asia/Riyadh', 'Asia/Qatar', 'Asia/Kuwait', 'Asia/Muscat', 'Asia/Bahrain',
+  'Asia/Amman', 'Asia/Baghdad', 'Asia/Beirut', 'Africa/Cairo', 'Africa/Tripoli',
+])
+
 function normalizeCountry(country) {
   return String(country ?? '').trim().toLowerCase()
     .replace(/\./g, '').replace(/[,()]/g, ' ').replace(/^the\s+/, '').replace(/\s+/g, ' ').trim()
@@ -58,7 +66,12 @@ export function timeZoneForCountry(country) {
   return COUNTRY_TZ[normalizeCountry(country)] ?? null
 }
 
+export function isArabTz(tz) { return ARAB_TZ.has(tz) }
+export function isArabCountry(country) { return ARAB_TZ.has(timeZoneForCountry(country)) }
+
+// Day numbers as in Date#getUTCDay(): 0 = Sunday ... 6 = Saturday.
 export function sendDaysFor(tz) {
+  if (ARAB_TZ.has(tz)) return new Set([6, 0])
   return FRI_SAT_WEEKEND_TZ.has(tz) ? new Set([0, 1, 2, 3, 4]) : new Set([1, 2, 3, 4, 5])
 }
 
@@ -94,6 +107,9 @@ export function localToUtc(y, m, d, h, mi, tz) {
 }
 
 const SLOT_MINUTES = [0, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165]   // 09:00 to 11:45 local
+// Same-day catch-up only: when today is short of its daily number and the morning window has
+// already passed, emails may go until 15:45 local (still inside the employer's office hours).
+const LATE_SLOT_MINUTES = Array.from({ length: 28 }, (_, i) => i * 15)     // 09:00 to 15:45 local
 export const MAX_PER_INSTANT = 2
 const DAY_MS = 24 * 60 * 60 * 1000
 const DHAKA_OFFSET_MS = 6 * 60 * 60 * 1000
@@ -115,7 +131,7 @@ export function isValidSlot(tz, ms) {
  * returns { plan: [{ id, company_name, country, tz, sendAt (ms) }] sorted by time,
  *           unplaced: [{ id, company_name, reason }] }
  */
-export function planSlots({ leads, taken = [], nowMs = Date.now(), perDay = 20, horizonDays = 60 }) {
+export function planSlots({ leads, taken = [], nowMs = Date.now(), perDay = 20, horizonDays = 60, extendToday = false }) {
   const used = new Map()            // instant -> emails already on it
   for (const t of taken) used.set(t, (used.get(t) ?? 0) + 1)
   const dayCount = new Map()
@@ -147,7 +163,8 @@ export function planSlots({ leads, taken = [], nowMs = Date.now(), perDay = 20, 
     for (const k of order) {
       const q = queues.get(k)
       if (!q.leads.length || !sendDaysFor(q.tz).has(dow)) continue
-      open.set(k, SLOT_MINUTES.map(add => localToUtc(y, m, d, 9, add, q.tz)).filter(t => t >= startMs && t <= endMs))
+      const minutes = extendToday && dayOff === 0 ? LATE_SLOT_MINUTES : SLOT_MINUTES
+      open.set(k, minutes.map(add => localToUtc(y, m, d, 9, add, q.tz)).filter(t => t >= startMs && t <= endMs))
     }
 
     let progressed = true
