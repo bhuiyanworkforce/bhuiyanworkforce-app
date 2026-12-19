@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { createClient } from '@supabase/supabase-js'
 import { escHtml, isValidEmail } from '../lib/emailUtils.js'
-import { planSlots, describeLocal, describeDhaka, dhakaDateKey, dhakaDayStartMs, isValidSlot, timeZoneForCountry, localParts, sendDaysFor, MAX_PER_INSTANT } from '../lib/sendSlots.js'
+import { planSlots, describeLocal, describeDhaka, dhakaDateKey, dhakaDayStartMs, isValidSlot, timeZoneForCountry, localParts, sendDaysFor, isArabCountry, MAX_PER_INSTANT } from '../lib/sendSlots.js'
 import { buildFollowUp } from '../lib/followUpDraft.js'
 import { fetchAll } from '../lib/fetchAll.js'
 import { looksLikeAutoReply } from '../lib/autoReply.js'
@@ -581,11 +581,14 @@ app.post('/:id/cancel-scheduled-email', async (c) => {
 
 // ── Bounce pause ──────────────────────────────────────────────────────────────
 // Your files are one country each, so a bad file shows up as bounces in one
-// country. When BOUNCE_PAUSE_COUNT or more emails to a country bounced within the
-// last BOUNCE_PAUSE_DAYS days, sending to THAT country stops. Other countries keep
-// going. It lifts by itself once the bounced addresses are corrected (which clears
-// the bounce) or the bounces age out.
-const BOUNCE_PAUSE_COUNT = 3
+// country. When 20% or more of the emails sent to a country in the last BOUNCE_PAUSE_DAYS
+// days bounced, sending to THAT country stops. Other countries keep going. A country
+// needs at least BOUNCE_PAUSE_MIN_SENT emails sent and BOUNCE_PAUSE_MIN_BOUNCES bounces
+// first, so one bad address among a handful cannot pause it. It lifts by itself once the
+// bounced addresses are corrected (which clears the bounce) or the bounces age out.
+const BOUNCE_PAUSE_RATE = 0.2
+const BOUNCE_PAUSE_MIN_SENT = 5
+const BOUNCE_PAUSE_MIN_BOUNCES = 2
 const BOUNCE_PAUSE_DAYS = 7
 const countryKey = c => String(c ?? '').trim().toLowerCase()
 
@@ -593,18 +596,24 @@ async function pausedCountries(supabase) {
   const since = new Date(Date.now() - BOUNCE_PAUSE_DAYS * 24 * 60 * 60 * 1000).toISOString()
   let data = []
   try {
-    data = await fetchAll((from, to) => supabase.from('employer_leads').select('country')
-      .eq('email_bounced', true).gte('email_bounced_at', since).order('id').range(from, to))
+    data = await fetchAll((from, to) => supabase.from('employer_leads')
+      .select('country, first_contacted_at, email_bounced, email_bounced_at')
+      .or(`first_contacted_at.gte.${since},email_bounced_at.gte.${since}`).order('id').range(from, to))
   } catch { /* treat as none paused, as before */ }
   const tally = new Map()
   for (const r of data ?? []) {
     const k = countryKey(r.country)
     if (!k) continue
-    const cur = tally.get(k) ?? { country: r.country, count: 0 }
-    cur.count += 1
+    const cur = tally.get(k) ?? { country: r.country, count: 0, sent: 0, rate: 0 }
+    if (r.first_contacted_at && r.first_contacted_at >= since) cur.sent += 1
+    if (r.email_bounced && r.email_bounced_at && r.email_bounced_at >= since) cur.count += 1
     tally.set(k, cur)
   }
-  for (const [k, v] of tally) if (v.count < BOUNCE_PAUSE_COUNT) tally.delete(k)
+  for (const [k, v] of tally) {
+    v.sent = Math.max(v.sent, v.count)          // a bounce for an email sent before the window still counts as sent
+    v.rate = v.sent ? v.count / v.sent : 0
+    if (v.sent < BOUNCE_PAUSE_MIN_SENT || v.count < BOUNCE_PAUSE_MIN_BOUNCES || v.rate < BOUNCE_PAUSE_RATE) tally.delete(k)
+  }
   return tally
 }
 
@@ -626,17 +635,18 @@ function dailyCap(env) {
   return Math.min(Number(env.LEADS_DAILY_EMAIL_LIMIT) || MAX_EMAILS_PER_DAY, MAX_EMAILS_PER_DAY)
 }
 
-// Emails sent so far today (Dhaka) plus every email already scheduled.
-async function takenInstants(supabase) {
+// Emails sent so far today (Dhaka) plus every email already scheduled. Pass `paused` to leave out
+// the ones scheduled for paused countries: they will not go out, so they do not use up a place.
+async function takenInstants(supabase, paused = null) {
   const dayStartIso = new Date(dhakaDayStartMs(Date.now())).toISOString()
   let sentRes, schedRes
   try {
     sentRes = { data: await fetchAll((from, to) => supabase.from('employer_lead_activities').select('created_at').eq('kind', 'email_sent').not('summary', 'like', `${AUTO_SUMMARY_PREFIX}%`).gte('created_at', dayStartIso).order('id').range(from, to)) }
-    schedRes = { data: await fetchAll((from, to) => supabase.from('employer_leads').select('scheduled_send_at').not('scheduled_send_at', 'is', null).order('id').range(from, to)) }
+    schedRes = { data: await fetchAll((from, to) => supabase.from('employer_leads').select('scheduled_send_at, country').not('scheduled_send_at', 'is', null).order('id').range(from, to)) }
   } catch { return null }
   return [
     ...(sentRes.data ?? []).map(r => Date.parse(r.created_at)),
-    ...(schedRes.data ?? []).map(r => Date.parse(r.scheduled_send_at)),
+    ...(schedRes.data ?? []).filter(r => !paused || !paused.has(countryKey(r.country))).map(r => Date.parse(r.scheduled_send_at)),
   ].filter(Number.isFinite)
 }
 
@@ -684,7 +694,7 @@ app.post('/queue-emails', async (c) => {
     const eligible = []
     for (const lead of eligibleAll) {
       const p = paused.get(countryKey(lead.country))
-      if (p) skipped.push({ id: lead.id, company_name: lead.company_name, reason: `Sending to ${p.country} is paused: ${p.count} emails bounced in the last ${BOUNCE_PAUSE_DAYS} days. Fix those addresses first.` })
+      if (p) skipped.push({ id: lead.id, company_name: lead.company_name, reason: `Sending to ${p.country} is paused: ${p.count} of ${p.sent} emails bounced in the last ${BOUNCE_PAUSE_DAYS} days (${Math.round(p.rate * 100)}%). Fix those addresses first.` })
       else eligible.push(lead)
     }
     const { plan, unplaced } = planSlots({ leads: eligible, taken, perDay, horizonDays: MAX_SCHEDULE_DAYS })
@@ -1031,7 +1041,7 @@ export async function runGapFill(env) {
   const paused = await pausedCountries(supabase)
   const eligible = eligibleLeads(leads).eligible.filter(l => !paused.has(countryKey(l.country)))
   if (!eligible.length) return out
-  const taken = await takenInstants(supabase)
+  const taken = await takenInstants(supabase, paused)
   if (!taken) return { ...out, error: 'Could not read current sends' }
 
   const endMs = dhakaDayStartMs(Date.parse(last.scheduled_send_at)) + 24 * 60 * 60 * 1000
@@ -1054,6 +1064,105 @@ export async function runGapFill(env) {
   }
   if (notes.length) await supabase.from('employer_lead_activities').insert(notes)
   out.filled = notes.length
+  return out
+}
+
+// ── Keeping every day at 20: top up from later in the queue ───────────────────
+// A paused country (bounces) leaves holes in the days it was scheduled on. Every inbox-check
+// run counts, for today and the next TOPUP_DAYS_AHEAD days, the emails that can actually go
+// out (sent today + scheduled for countries that are not paused). A day that is short is topped
+// up with emails taken from the far end of the queue, latest first, from other countries.
+// Today uses office hours until 15:45 local when the morning window has passed.
+// Emails for Arab countries that were scheduled on a day other than Saturday or Sunday are
+// moved to the next Saturday or Sunday with room. Switch off with AUTO_FILL_GAPS = "off".
+const TOPUP_DAYS_AHEAD = 5
+const TOPUP_PER_RUN = 6                      // keeps a run inside the Worker's call limit
+const TOPUP_NOTE = 'Moved up to keep the day at 20'
+const REALIGN_NOTE = 'Moved to Saturday or Sunday: emails to Arab countries and Georgia only go out on those days'
+const CLOSED_STAGES = ['replied', 'negotiating', 'won', 'lost']
+const DAY_MS = 24 * 60 * 60 * 1000
+
+function localDow(tz, ms) {
+  const p = localParts(ms, tz)
+  return new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay()
+}
+
+async function sentTodayInstants(supabase) {
+  const rows = await fetchAll((from, to) => supabase.from('employer_lead_activities').select('created_at')
+    .eq('kind', 'email_sent').not('summary', 'like', `${AUTO_SUMMARY_PREFIX}%`)
+    .gte('created_at', new Date(dhakaDayStartMs(Date.now())).toISOString()).order('id').range(from, to))
+  return rows.map(r => Date.parse(r.created_at)).filter(Number.isFinite)
+}
+
+export async function runDayTopUp(env) {
+  const out = { moved: 0, realigned: 0 }
+  if (String(env.AUTO_FILL_GAPS ?? 'on').toLowerCase() === 'off' || !zohoConfigured(env)) return out
+  const supabase = getSupabase(env)
+  const perDay = dailyCap(env)
+  const now = Date.now()
+  const todayStart = dhakaDayStartMs(now)
+  const horizonEnd = todayStart + (TOPUP_DAYS_AHEAD + 1) * DAY_MS
+
+  let rows, sent
+  try {
+    rows = await fetchAll((from, to) => supabase.from('employer_leads')
+      .select('id, company_name, country, stage, scheduled_send_at, do_not_contact, email_bounced')
+      .not('scheduled_send_at', 'is', null).order('scheduled_send_at').order('id').range(from, to))
+    sent = await sentTodayInstants(supabase)
+  } catch (e) { return { ...out, error: e.message } }
+  if (!rows.length) return out
+
+  const paused = await pausedCountries(supabase)
+  const at = l => Date.parse(l.scheduled_send_at)
+  const live = rows.filter(l => timeZoneForCountry(l.country) && !paused.has(countryKey(l.country))
+    && !CLOSED_STAGES.includes(l.stage) && !l.do_not_contact && !l.email_bounced)
+  const onSendDay = l => { const tz = timeZoneForCountry(l.country); return sendDaysFor(tz).has(localDow(tz, at(l))) }
+  const notes = []
+  const noteFor = (lead, text) => notes.push({ lead_id: lead.id, kind: 'note', summary: text })
+
+  // 1. Arab-country emails scheduled on the wrong day go to the next Saturday or Sunday with room.
+  const misplaced = live.filter(l => isArabCountry(l.country) && !onSendDay(l))
+  const misplacedIds = new Set(misplaced.map(l => l.id))
+  if (misplaced.length) {
+    const taken = [...sent, ...live.filter(l => !misplacedIds.has(l.id)).map(at)]
+    const { plan } = planSlots({ leads: misplaced, taken, nowMs: now, perDay, horizonDays: MAX_SCHEDULE_DAYS })
+    for (const p of plan.slice(0, TOPUP_PER_RUN)) {
+      const lead = misplaced.find(l => l.id === p.id)
+      const { data: upd } = await supabase.from('employer_leads')
+        .update({ scheduled_send_at: new Date(p.sendAt).toISOString() })
+        .eq('id', lead.id).eq('scheduled_send_at', lead.scheduled_send_at).select('id')
+      if (!upd?.length) continue
+      noteFor(lead, `${REALIGN_NOTE}: now goes out ${describeLocal(p.sendAt, p.tz)} their time.`)
+      lead.scheduled_send_at = new Date(p.sendAt).toISOString()
+      misplacedIds.delete(lead.id)
+      out.realigned += 1
+    }
+  }
+
+  // 2. Top up days that are short.
+  const counted = live.filter(l => !misplacedIds.has(l.id))
+  const near = counted.filter(l => at(l) < horizonEnd)
+  const taken = [...sent, ...near.map(at)]
+  const perDayCount = new Map()
+  for (const t of taken) perDayCount.set(dhakaDateKey(t), (perDayCount.get(dhakaDateKey(t)) ?? 0) + 1)
+  let short = false
+  for (let i = 0; i <= TOPUP_DAYS_AHEAD; i++) {
+    if ((perDayCount.get(dhakaDateKey(todayStart + i * DAY_MS)) ?? 0) < perDay) { short = true; break }
+  }
+  const donors = counted.filter(l => at(l) >= horizonEnd).sort((a, b) => at(b) - at(a)).slice(0, 300)
+  if (short && donors.length) {
+    const { plan } = planSlots({ leads: donors, taken, nowMs: now, perDay, horizonDays: TOPUP_DAYS_AHEAD, extendToday: true })
+    for (const p of plan.slice(0, TOPUP_PER_RUN)) {
+      const lead = donors.find(l => l.id === p.id)
+      const { data: upd } = await supabase.from('employer_leads')
+        .update({ scheduled_send_at: new Date(p.sendAt).toISOString() })
+        .eq('id', lead.id).eq('scheduled_send_at', lead.scheduled_send_at).select('id')
+      if (!upd?.length) continue
+      noteFor(lead, `${TOPUP_NOTE}: now goes out ${describeLocal(p.sendAt, p.tz)} their time.`)
+      out.moved += 1
+    }
+  }
+  if (notes.length) await supabase.from('employer_lead_activities').insert(notes)
   return out
 }
 
@@ -1091,9 +1200,25 @@ export async function runScheduledSends(env) {
         const { data: cleared } = await supabase.from('employer_leads')
           .update({ scheduled_send_at: null, scheduled_subject: null, scheduled_body: null, scheduled_by: null })
           .eq('id', row.id).eq('scheduled_send_at', row.scheduled_send_at).select('id')
-        if (cleared?.length) { await note(row.id, `Scheduled email not sent: sending to ${pause.country} was paused after ${pause.count} bounces.`); out.cancelled += 1 }
+        if (cleared?.length) { await note(row.id, `Scheduled email not sent: sending to ${pause.country} was paused: ${pause.count} of ${pause.sent} emails bounced.`); out.cancelled += 1 }
       }
       continue
+    }
+    // Emails to Arab countries and Georgia only go out on Saturday and Sunday (their own calendar). One that is
+    // due on another day is left alone for the realign step to move; if it is a day late it is dropped
+    // with a note, so a stuck row can never block the ones behind it.
+    if (isArabCountry(row.country)) {
+      const tzRow = timeZoneForCountry(row.country)
+      if (!sendDaysFor(tzRow).has(localDow(tzRow, Date.now()))) {
+        out.waiting += 1
+        if (Date.now() - Date.parse(row.scheduled_send_at) > STALE_SCHEDULE_HOURS * 60 * 60 * 1000) {
+          const { data: cleared } = await supabase.from('employer_leads')
+            .update({ scheduled_send_at: null, scheduled_subject: null, scheduled_body: null, scheduled_by: null })
+            .eq('id', row.id).eq('scheduled_send_at', row.scheduled_send_at).select('id')
+          if (cleared?.length) { await note(row.id, 'Scheduled email not sent: emails to Arab countries and Georgia only go out on Saturday and Sunday. Reschedule it if you still want it to go.'); out.cancelled += 1 }
+        }
+        continue
+      }
     }
     handled += 1
     // Claim it. If another run got there first, the update matches nothing.
