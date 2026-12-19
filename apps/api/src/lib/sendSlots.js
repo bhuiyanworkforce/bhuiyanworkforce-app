@@ -39,6 +39,7 @@ const COUNTRY_TZ = {
   cambodia: 'Asia/Phnom_Penh', vietnam: 'Asia/Ho_Chi_Minh', thailand: 'Asia/Bangkok',
   philippines: 'Asia/Manila', indonesia: 'Asia/Jakarta', kazakhstan: 'Asia/Almaty',
   mauritius: 'Indian/Mauritius', seychelles: 'Indian/Mahe', 'south africa': 'Africa/Johannesburg',
+  fiji: 'Pacific/Fiji', mongolia: 'Asia/Ulaanbaatar',
   canada: 'America/Toronto', 'united states': 'America/New_York', usa: 'America/New_York', us: 'America/New_York',
   australia: 'Australia/Sydney', 'new zealand': 'Pacific/Auckland',
 }
