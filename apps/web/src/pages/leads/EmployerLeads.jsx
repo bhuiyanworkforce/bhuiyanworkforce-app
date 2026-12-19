@@ -6,7 +6,7 @@ import { fetchAll } from '../../lib/fetchAll'
 import { safeDelete, todayISO } from '../../lib/utils'
 import {
   Plus, Search, Target, X, ChevronRight, AlertTriangle, RefreshCw, Trash2,
-  Mail, MessageCircle, ShieldCheck, ArrowRightCircle, Ban, CalendarClock, Upload, Reply, Inbox,
+  Mail, MessageCircle, ShieldCheck, ArrowRightCircle, Ban, CalendarClock, Upload, Reply, Inbox, ChevronLeft,
 } from 'lucide-react'
 import { ListSkeleton } from '../../components/Skeleton'
 import ImportLeadsModal from './ImportLeadsModal'
@@ -19,6 +19,17 @@ const VETTING = ['pending', 'passed', 'hold', 'refused']
 const ADDRESS_TYPES = ['unknown', 'commercial', 'residential']
 
 const CONVERT_STAGES = ['replied', 'negotiating', 'won']
+
+// Paging for the main list. The choice is remembered on this device.
+const PAGE_SIZES = [10, 25, 50, 100]
+const DEFAULT_PAGE_SIZE = 10
+const PAGE_SIZE_KEY = 'employer_leads_page_size'
+function readPageSize() {
+  try {
+    const n = Number(window.localStorage.getItem(PAGE_SIZE_KEY))
+    return PAGE_SIZES.includes(n) ? n : DEFAULT_PAGE_SIZE
+  } catch { return DEFAULT_PAGE_SIZE }
+}
 
 const STAGE_STYLE = {
   new:         { text: 'text-slate-400',   bg: 'bg-slate-500/15' },
@@ -487,7 +498,7 @@ function QueueEmailsModal({ onClose, onDone }) {
             </>
           ) : (
             <>
-              <p className="text-slate-500 text-xs">Queues the saved first email of every vetted lead that has not been contacted or scheduled. 20 a day at most, 9:00 to 11:45 AM in each employer&apos;s own time zone, Monday to Friday (Sunday to Thursday where the weekend is Friday and Saturday). Countries take turns within each day. Nothing is saved until you confirm.</p>
+              <p className="text-slate-500 text-xs">Queues the saved first email of every vetted lead that has not been contacted or scheduled. 20 a day at most, 9:00 to 11:45 AM in each employer&apos;s own time zone, Monday to Friday (Sunday to Thursday where the weekend is Friday and Saturday). Arab countries and Georgia go on Saturday and Sunday only. Countries take turns within each day. Nothing is saved until you confirm.</p>
               {loading ? <p className="text-slate-500 text-sm">Planning…</p> : (
                 <>
                   <p className="text-slate-300 text-sm font-semibold">{plan.length} ready to schedule{plan.length ? `, ${groupByDay(plan).length} working day${groupByDay(plan).length === 1 ? '' : 's'}` : ''}</p>
@@ -579,7 +590,7 @@ function ScheduledList({ onChanged }) {
       {error && <p className="text-red-400 text-sm bg-red-500/10 px-4 py-2 rounded-xl">{error}</p>}
       {paused.length > 0 && (
         <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl px-4 py-3 flex flex-col gap-1">
-          <p className="text-amber-300 text-sm font-semibold">Sending paused for {paused.map(p => `${p.country} (${p.count} bounces)`).join(', ')}</p>
+          <p className="text-amber-300 text-sm font-semibold">Sending paused for {paused.map(p => `${p.country} (${p.count} of ${p.sent ?? p.count} bounced)`).join(', ')}</p>
           <p className="text-amber-200/70 text-xs">Other countries keep sending. It lifts by itself once the bounced addresses are corrected or a week passes. Check that country&apos;s file for a bad batch.</p>
         </div>
       )}
@@ -1089,6 +1100,14 @@ export default function EmployerLeads() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const [confirmDelete, setConfirmDelete] = useState(null)
+  const [pageSize, setPageSize] = useState(readPageSize)
+  const [page, setPage] = useState(1)
+
+  function changePageSize(n) {
+    setPageSize(n)
+    setPage(1)
+    try { window.localStorage.setItem(PAGE_SIZE_KEY, String(n)) } catch { /* private mode: the choice just is not remembered */ }
+  }
 
   const fetchLeads = useCallback(async () => {
     setError(null)
@@ -1198,6 +1217,10 @@ export default function EmployerLeads() {
   )
   if (stageFilter === 'due') filtered.sort((a, b) => a.next_follow_up.localeCompare(b.next_follow_up))   // oldest first
   const selected = leads.find(l => l.id === selectedId) ?? null
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize))
+  const safePage = Math.min(page, pageCount)          // a delete or refresh can leave the current page past the end
+  const pageStart = (safePage - 1) * pageSize
+  const visible = filtered.slice(pageStart, pageStart + pageSize)
 
   return (
     <div className="flex flex-col gap-4">
@@ -1235,13 +1258,13 @@ export default function EmployerLeads() {
       <div className="relative">
         <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
         <label htmlFor="lead-search" className="sr-only">Search leads</label>
-        <input id="lead-search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by company or country..."
+        <input id="lead-search" value={search} onChange={e => { setSearch(e.target.value); setPage(1) }} placeholder="Search by company or country..."
           className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-9 pr-4 py-3 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
       </div>
 
       <div className="flex gap-2 overflow-x-auto pb-1">
         {['all', 'due', 'replies', 'bounced', 'call_list', 'needs_review', 'flagged_passed', 'held', 'scheduled', ...STAGES].map(s => (
-          <button key={s} type="button" onClick={() => setStageFilter(s)}
+          <button key={s} type="button" onClick={() => { setStageFilter(s); setPage(1) }}
             className={`flex-none text-xs font-bold px-3 py-1.5 rounded-full capitalize border ${stageFilter === s ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/50' : 'bg-slate-900 text-slate-400 border-slate-800'}`}>
             {s === 'due' ? `Follow-ups due (${dueCount})` : s === 'replies' ? `Replies (${replyCount})` : s === 'call_list' ? `WhatsApp list (${callCount})` : s === 'bounced' ? `Bounced (${bouncedCount})` : s === 'needs_review' ? `Needs review (${reviewCount})` : s === 'flagged_passed' ? `Passed after flag (${flaggedCount})` : s === 'held' ? `Held (${heldCount})` : s === 'scheduled' ? `Scheduled (${scheduledCount})${alertCount > 0 ? ` ⚠ ${alertCount}` : ''}` : s}
           </button>
@@ -1267,11 +1290,11 @@ export default function EmployerLeads() {
             </div>
           ) : (
             <ul>
-              {filtered.map((l, i) => {
+              {visible.map((l, i) => {
                 const style = STAGE_STYLE[l.stage] ?? STAGE_STYLE.new
                 const due = l.next_follow_up && l.next_follow_up <= today && !['won', 'lost'].includes(l.stage)
                 return (
-                  <li key={l.id} className={`flex items-center gap-3 px-4 py-4 ${i < filtered.length - 1 ? 'border-b border-slate-800' : ''}`}>
+                  <li key={l.id} className={`flex items-center gap-3 px-4 py-4 ${i < visible.length - 1 ? 'border-b border-slate-800' : ''}`}>
                     <button type="button" className="flex items-center gap-3 flex-1 min-w-0 text-left active:bg-slate-800" onClick={() => setSelectedId(l.id)}>
                       <div className={`w-10 h-10 rounded-xl ${style.bg} flex items-center justify-center flex-none`}>
                         <Target size={18} className={style.text} />
@@ -1331,6 +1354,31 @@ export default function EmployerLeads() {
                 )
               })}
             </ul>
+          )}
+          {filtered.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-slate-800 bg-slate-900">
+              <div className="flex items-center gap-2">
+                <label htmlFor="lead-page-size" className="text-slate-500 text-xs">Per page</label>
+                <select id="lead-page-size" value={pageSize} onChange={e => changePageSize(Number(e.target.value))}
+                  className="bg-slate-800 border border-slate-700 rounded-lg text-slate-200 text-xs font-semibold px-2 py-1.5 focus:outline-none focus:border-indigo-500">
+                  {PAGE_SIZES.map(n => <option key={n} value={n}>{n}</option>)}
+                </select>
+              </div>
+              <p className="text-slate-500 text-xs" aria-live="polite">
+                {pageStart + 1}-{Math.min(pageStart + pageSize, filtered.length)} of {filtered.length}
+              </p>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => setPage(safePage - 1)} disabled={safePage <= 1} aria-label="Previous page"
+                  className="p-2 rounded-xl bg-slate-800 text-slate-300 disabled:opacity-30">
+                  <ChevronLeft size={16} />
+                </button>
+                <span className="text-slate-400 text-xs font-semibold tabular-nums">{safePage} / {pageCount}</span>
+                <button type="button" onClick={() => setPage(safePage + 1)} disabled={safePage >= pageCount} aria-label="Next page"
+                  className="p-2 rounded-xl bg-slate-800 text-slate-300 disabled:opacity-30">
+                  <ChevronRight size={16} />
+                </button>
+              </div>
+            </div>
           )}
         </div>
       )}
