@@ -457,7 +457,10 @@ async function leadIdsUsingAddress(supabase, addr) {
     supabase.from('employer_leads').select('id').ilike('contact_email', pattern),
     supabase.from('employer_leads').select('id').ilike('cc_email', pattern),
   ])
-  if (asTo.error || asCc.error) return null
+  if (asTo.error || asCc.error) {
+    console.error('[leads] address lookup failed:', asTo.error?.message ?? asCc.error?.message)
+    return null
+  }
   return [...new Set([...(asTo.data ?? []), ...(asCc.data ?? [])].map(r => r.id))]
 }
 
@@ -499,7 +502,10 @@ async function sendLeadEmail(env, supabase, leadId, subject, text, actorId, opts
   ])
   // A failed lookup here is usually temporary (for example the Worker ran out of calls in this run), so it is marked
   // transient: a scheduled email is put back for the next run instead of being dropped.
-  if (dayErr || !sameAddress) return { status: 500, error: `Could not check send limits (${dayErr?.message ?? 'address lookup failed'})`, transient: true }
+  if (dayErr || !sameAddress) {
+    console.error('[leads] send-limit check failed:', dayErr?.message ?? 'address lookup failed')
+    return { status: 500, error: `Could not check send limits (${dayErr?.message ?? 'address lookup failed'})`, transient: true }
+  }
   const dailyLimit = opts.auto
     ? autoDailyCap(env)
     : Math.min(Number(env.LEADS_DAILY_EMAIL_LIMIT) || MAX_EMAILS_PER_DAY, MAX_EMAILS_PER_DAY)
