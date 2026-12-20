@@ -786,7 +786,11 @@ app.post('/queue-emails', async (c) => {
         send_at: new Date(p.sendAt).toISOString(), day: dhakaDateKey(p.sendAt),
         local_time: `${describeLocal(p.sendAt, p.tz)} (${p.tz})`, dhaka_time: describeDhaka(p.sendAt),
       })),
-      skipped: [...skipped, ...unplaced],
+      // Leads blocked by a rule (and countries with no time zone) are "skipped".
+      // Leads that are fine but do not fit in the next MAX_SCHEDULE_DAYS days are only counted as "waiting".
+      skipped: [...skipped, ...unplaced.filter(u => !/^No free slot/.test(u.reason))],
+      waiting: unplaced.filter(u => /^No free slot/.test(u.reason)).length,
+      horizon_days: MAX_SCHEDULE_DAYS,
     })
   }
 
