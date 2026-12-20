@@ -98,3 +98,51 @@ export function whatsappUrl(phone) {
   if (/^01\d{9}$/.test(n)) n = `88${n}`
   return n.length >= 8 ? `https://wa.me/${n}` : null
 }
+
+// ── Contact search (email + mobile number) ───────────────────────────────────
+// Numbers are saved in many shapes (01712-345678, +880 1712 345678, ০১৭১২…).
+// Everything is reduced to digits, and only the last 10 are compared, which
+// matches the candidates.phone_key column.
+
+/** Digits only, with Bengali digits converted. */
+export function phoneDigits(value) {
+  return String(value ?? '')
+    .replace(/[০-৯]/g, d => '০১২৩৪৫৬৭৮৯'.indexOf(d))
+    .replace(/\D/g, '')
+}
+
+/**
+ * A number-shaped search ('01712 345', '+8801712345678') becomes a short digit
+ * key that can be matched anywhere inside a stored number. Anything that does
+ * not look like a phone number, or is too short to be useful, returns ''.
+ */
+export function phoneSearchKey(term) {
+  const raw = String(term ?? '').trim()
+  if (!raw || !/^[+()\d\s.\-০-৯]+$/.test(raw)) return ''
+  let d = phoneDigits(raw)
+  if (d.length > 10) d = d.slice(-10)
+  d = d.replace(/^0+/, '')
+  return d.length >= 3 ? d : ''
+}
+
+/** Client-side check for lists already loaded in the page. */
+export function matchesEmailOrPhone(term, email, phone) {
+  const t = String(term ?? '').trim().toLowerCase()
+  if (!t) return false
+  if (email && String(email).toLowerCase().includes(t)) return true
+  if (phone && String(phone).toLowerCase().includes(t)) return true
+  const key = phoneSearchKey(t)
+  return !!key && phoneDigits(phone).includes(key)
+}
+
+/**
+ * Extra PostgREST .or() clauses for the candidates table: email, phone as
+ * typed, and the normalised phone_key. `term` must already be free of
+ * commas, brackets and quotes (callers strip them before building the or()).
+ */
+export function candidateContactClauses(term) {
+  const clauses = [`email.ilike.%${term}%`, `phone.ilike.%${term}%`]
+  const key = phoneSearchKey(term)
+  if (key) clauses.push(`phone_key.ilike.%${key}%`)
+  return clauses
+}
