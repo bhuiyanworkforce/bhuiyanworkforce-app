@@ -700,7 +700,7 @@ async function pausedCountries(supabase) {
 // country, no other email may hold that instant, and the day must have room.
 // Only first-contact emails are queued. Once a lead is scheduled it never shows
 // up in the queue again unless you cancel its schedule.
-const QUEUE_MAX_LEADS = 1000
+const QUEUE_MAX_LEADS = 5000   // safety ceiling only; leads are read in pages of 1000, so nothing is cut at 1000
 const QUEUE_APPLY_CHUNK = 12
 
 function dailyCap(env) {
@@ -758,9 +758,17 @@ app.post('/queue-emails', async (c) => {
 
   // ── Preview ────────────────────────────────────────────────────────────────
   if (body?.confirm !== true) {
-    const { data: leads, error: leadsErr } = await baseLeadQuery(supabase)
-      .order('created_at', { ascending: true }).limit(QUEUE_MAX_LEADS)
-    if (leadsErr) return c.json({ error: leadsErr.message }, 500)
+    let leads
+    try {
+      leads = (await fetchAll((from, to) => baseLeadQuery(supabase)
+        .order('created_at', { ascending: true }).order('id').range(from, to))).slice(0, QUEUE_MAX_LEADS)
+    } catch (leadsErr) { return c.json({ error: leadsErr.message }, 500) }
+    // Leads that are otherwise waiting but have no saved email never reach the list above, so count them here.
+    const { count: noDraft } = await supabase.from('employer_leads')
+      .select('id', { count: 'exact', head: true })
+      .in('stage', ['new', 'researching', 'vetted'])
+      .is('first_contacted_at', null).is('scheduled_send_at', null)
+      .or('draft_subject.is.null,draft_body.is.null')
     const { eligible: eligibleAll, skipped } = eligibleLeads(leads)
     const paused = await pausedCountries(supabase)
     const eligible = []
@@ -772,6 +780,7 @@ app.post('/queue-emails', async (c) => {
     const { plan, unplaced } = planSlots({ leads: eligible, taken, perDay, horizonDays: MAX_SCHEDULE_DAYS })
     return c.json({
       confirmed: false, per_day: perDay,
+      loaded: leads.length, no_draft: noDraft ?? 0, hit_ceiling: leads.length >= QUEUE_MAX_LEADS,
       plan: plan.map(p => ({
         id: p.id, company_name: p.company_name, country: p.country,
         send_at: new Date(p.sendAt).toISOString(), day: dhakaDateKey(p.sendAt),
@@ -939,7 +948,10 @@ function isFreeMail(domain) {
   return FREE_MAIL.has(domain) || FREE_MAIL_PREFIXES.some(p => domain.startsWith(p))
 }
 
-// true: can receive mail. false: it cannot. null: could not tell, so leave it alone.
+// Strict check: the domain must publish a real MX record (a mail server).
+// true: it has one. false: it has none (or the domain does not exist, or it publishes a null MX).
+// null: DNS could not be read right now, so leave the lead alone.
+// A plain website address (A record) is NOT enough: many company domains have a website and no mail server.
 async function domainReceivesMail(domain) {
   const ask = async (type) => {
     const r = await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(domain)}&type=${type}`, { headers: { accept: 'application/dns-json' } })
@@ -949,20 +961,65 @@ async function domainReceivesMail(domain) {
   try {
     const mx = await ask('MX')
     if (mx.Status === 3) return false
-    const mxAnswers = (mx.Answer ?? []).filter(a => a.type === 15)
-    if (mxAnswers.length) return !mxAnswers.every(a => /^\s*0\s+\.?\s*$/.test(String(a.data)))
     if (mx.Status !== 0) return null
-    const a = await ask('A')
-    if (a.Status === 3) return false
-    if (a.Status !== 0) return null
-    return (a.Answer ?? []).some(x => x.type === 1)
+    const mxAnswers = (mx.Answer ?? []).filter(a => a.type === 15)
+    return mxAnswers.some(a => !/^\s*0\s+\.?\s*$/.test(String(a.data)))
   } catch { return null }
+}
+
+const NO_MX_REASON = d => `${d} has no mail server (no MX record), check the address`
+const MX_PASS_NOTE = `${AUTO_VET_NOTE} company-domain email with a working mail server (MX record found). The company registry was not checked.`
+
+// Re-checks leads that were auto-vetted earlier (when a plain website was enough to pass) and have
+// not been emailed or scheduled. No MX record: back to Needs review. MX found: note updated so it is not picked again.
+async function recheckAutoVetted(c, supabase, auth) {
+  const q = () => supabase.from('employer_leads')
+    .select('id, company_name, contact_email', { count: 'exact' })
+    .eq('auto_vetted', true).eq('vetting_status', 'passed').eq('do_not_contact', false)
+    .is('first_contacted_at', null).is('scheduled_send_at', null)
+    .like('vetting_notes', `${AUTO_VET_NOTE} company-domain email with a working mail server.%`)
+  const { data: batch, error } = await q().order('created_at', { ascending: true }).order('id').limit(AUTO_VET_BATCH)
+  if (error) return c.json({ error: error.message }, 500)
+  const parsed = (batch ?? []).map(l => {
+    const email = String(l.contact_email ?? '').trim().toLowerCase()
+    return { lead: l, domain: email && isValidEmail(email) ? email.split('@')[1] : null }
+  })
+  const lookups = [...new Set(parsed.filter(p => p.domain).map(p => p.domain))]
+  const results = new Map(await Promise.all(lookups.map(async d => [d, await domainReceivesMail(d)])))
+  const okIds = [], moved = []
+  let unchecked = 0
+  for (const { lead, domain } of parsed) {
+    const ok = domain ? results.get(domain) : false
+    if (ok === null) { unchecked += 1; continue }
+    if (ok) okIds.push(lead.id)
+    else moved.push({ id: lead.id, company_name: lead.company_name, reason: domain ? NO_MX_REASON(domain) : 'no valid email, use WhatsApp or add one' })
+  }
+  if (okIds.length) {
+    const { error: e } = await supabase.from('employer_leads').update({ vetting_notes: MX_PASS_NOTE }).in('id', okIds).eq('vetting_status', 'passed')
+    if (e) return c.json({ error: e.message }, 500)
+  }
+  for (const m of moved) {
+    const { error: e } = await supabase.from('employer_leads')
+      .update({ vetting_status: 'pending', auto_vetted: false, vetting_notes: `${AUTO_VET_NOTE} left for you: ${m.reason}` })
+      .eq('id', m.id).eq('vetting_status', 'passed').is('first_contacted_at', null)
+    if (e) return c.json({ error: e.message }, 500)
+  }
+  if (moved.length) {
+    await supabase.from('employer_lead_activities').insert(moved.map(m => ({
+      lead_id: m.id, kind: 'vetting', summary: `Auto-vet re-check: ${m.reason}. Moved back to Needs review`, created_by: auth.profile.id,
+    })))
+  }
+  const { count: remaining } = await q().limit(1)
+  return c.json({ recheck: true, confirmed: okIds.length, moved: moved.length, flagged: moved.map(({ company_name, reason }) => ({ company_name, reason })), unchecked, remaining: remaining ?? 0 })
 }
 
 app.post('/auto-vet', async (c) => {
   const auth = await getOwner(c)
   if (auth.error) return c.json({ error: auth.error }, auth.status)
   const supabase = getSupabase(c.env)
+  let reqBody = {}
+  try { reqBody = await c.req.json() } catch { /* empty body is fine */ }
+  if (reqBody?.recheck === true) return recheckAutoVetted(c, supabase, auth)
 
   // Only leads you have not touched: pending, no vetting note, not do-not-contact.
   const pendingQuery = () => supabase.from('employer_leads')
@@ -988,14 +1045,14 @@ app.post('/auto-vet', async (c) => {
     if (isFreeMail(domain)) { flagged.push({ id: lead.id, company_name: lead.company_name, reason: `free-mail address (${domain}), check it yourself` }); continue }
     const ok = results.get(domain)
     if (ok === null) { unchecked += 1; continue }
-    if (ok === false) { flagged.push({ id: lead.id, company_name: lead.company_name, reason: `${domain} cannot receive mail, check the address` }); continue }
+    if (ok === false) { flagged.push({ id: lead.id, company_name: lead.company_name, reason: NO_MX_REASON(domain) }); continue }
     passIds.push(lead.id)
   }
 
   if (passIds.length) {
     const { error: passErr } = await supabase.from('employer_leads').update({
       vetting_status: 'passed', address_type: 'commercial', auto_vetted: true,
-      vetting_notes: `${AUTO_VET_NOTE} company-domain email with a working mail server. The company registry was not checked.`,
+      vetting_notes: MX_PASS_NOTE,
     }).in('id', passIds).eq('vetting_status', 'pending')
     if (passErr) return c.json({ error: passErr.message }, 500)
     await supabase.from('employer_leads').update({ stage: 'vetted' }).in('id', passIds).in('stage', ['new', 'researching'])
@@ -1105,9 +1162,11 @@ export async function runGapFill(env) {
   const last = lastRows?.[0]
   if (!last?.scheduled_by) return out       // nothing queued, so there are no gaps to fill
 
-  const { data: leads, error: leadsErr } = await baseLeadQuery(supabase)
-    .eq('queued_once', false).order('created_at', { ascending: true }).limit(QUEUE_MAX_LEADS)
-  if (leadsErr) return { ...out, error: leadsErr.message }
+  let leads
+  try {
+    leads = (await fetchAll((from, to) => baseLeadQuery(supabase)
+      .eq('queued_once', false).order('created_at', { ascending: true }).order('id').range(from, to))).slice(0, QUEUE_MAX_LEADS)
+  } catch (leadsErr) { return { ...out, error: leadsErr.message } }
   if (!leads?.length) return out
 
   const paused = await pausedCountries(supabase)
