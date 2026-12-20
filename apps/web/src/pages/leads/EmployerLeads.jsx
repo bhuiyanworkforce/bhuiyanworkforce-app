@@ -1,5 +1,5 @@
 import PropTypes from 'prop-types'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { fetchAll } from '../../lib/fetchAll'
@@ -492,6 +492,7 @@ const APPLY_CHUNK = 12
 function QueueEmailsModal({ onClose, onDone }) {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)   // blocks a second tap in the same instant, before React re-renders
   const [progress, setProgress] = useState(0)
   const [error, setError] = useState('')
   const [plan, setPlan] = useState([])
@@ -520,6 +521,8 @@ function QueueEmailsModal({ onClose, onDone }) {
   }, [])
 
   async function confirm() {
+    if (savingRef.current) return
+    savingRef.current = true
     setSaving(true)
     setError('')
     let scheduled = 0
@@ -536,6 +539,7 @@ function QueueEmailsModal({ onClose, onDone }) {
     } catch (err) {
       setError(`${err.message}. ${scheduled} were scheduled before it stopped.`)
     } finally {
+      savingRef.current = false
       setSaving(false)
       onDone()
     }
