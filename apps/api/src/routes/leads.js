@@ -733,6 +733,23 @@ async function takenInstants(supabase, paused = null) {
   ].filter(Number.isFinite)
 }
 
+// True when the Dhaka day that contains `ms` holds more than `perDay` emails (scheduled plus already sent).
+// A failed count is treated as fine, so a database hiccup never blocks scheduling.
+async function dayIsOverLimit(supabase, ms, perDay) {
+  const start = dhakaDayStartMs(ms)
+  const startIso = new Date(start).toISOString()
+  const endIso = new Date(start + DAY_MS).toISOString()
+  const [sched, sent] = await Promise.all([
+    supabase.from('employer_leads').select('id', { count: 'exact', head: true })
+      .gte('scheduled_send_at', startIso).lt('scheduled_send_at', endIso),
+    supabase.from('employer_lead_activities').select('id', { count: 'exact', head: true })
+      .eq('kind', 'email_sent').not('summary', 'like', `${AUTO_SUMMARY_PREFIX}%`)
+      .gte('created_at', startIso).lt('created_at', endIso),
+  ])
+  if (sched.error || sent.error) return false
+  return (sched.count ?? 0) + (sent.count ?? 0) > perDay
+}
+
 function eligibleLeads(leads) {
   const skipped = []
   const eligible = []
@@ -841,6 +858,15 @@ app.post('/queue-emails', async (c) => {
       scheduled_body: String(lead.draft_body).trim(), scheduled_by: auth.profile.id,
     }).eq('id', lead.id).is('scheduled_send_at', null).is('first_contacted_at', null).select('id')
     if (updErr || !upd?.length) { skipped.push({ company_name: name, reason: 'Could not save the schedule' }); continue }
+    // Recount the day from the database now that this email is saved. Two requests running at the
+    // same moment can both pass the check above, so if the day went over its limit, take this one back.
+    const over = await dayIsOverLimit(supabase, ms, perDay)
+    if (over) {
+      await supabase.from('employer_leads')
+        .update({ scheduled_send_at: null, scheduled_subject: null, scheduled_body: null, scheduled_by: null })
+        .eq('id', lead.id).eq('scheduled_send_at', new Date(ms).toISOString())
+      skipped.push({ company_name: name, reason: 'That day filled up while saving. Preview again.' }); continue
+    }
     used.set(ms, (used.get(ms) ?? 0) + 1)
     dayCount.set(dhakaDateKey(ms), (dayCount.get(dhakaDateKey(ms)) ?? 0) + 1)
     done.push({ lead, ms, subject })
