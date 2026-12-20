@@ -8,7 +8,7 @@ import {
   stageColor,
   stageLabel,
 } from '../../lib/constants'
-import { whatsappUrl } from '../../lib/utils'
+import { whatsappUrl, candidateContactClauses } from '../../lib/utils'
 import CandidateFilters, { EMPTY_FILTERS, applyCandidateFilters } from './CandidateFilters'
 import AddCandidateModal from './AddCandidateModal'
 import ImportCandidatesModal from './ImportCandidatesModal'
@@ -104,7 +104,10 @@ export default function Candidates() {
       if (stage && stage !== 'all') query = query.eq('status', stage)
       // Commas and brackets would break PostgREST's or() syntax.
       const term = searchTerm?.replace(/[,()"\\]/g, ' ').trim()
-      if (term) query = query.or(['full_name', 'phone', 'specific_role', 'trade_category'].map(f => `${f}.ilike.%${term}%`).join(','))
+      if (term) query = query.or([
+        ...['full_name', 'specific_role', 'trade_category'].map(f => `${f}.ilike.%${term}%`),
+        ...candidateContactClauses(term),
+      ].join(','))
       query = applyCandidateFilters(query, extra)
 
       const { data, error: err } = await query
@@ -188,7 +191,7 @@ export default function Candidates() {
           <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
           <label htmlFor="candidate-search" className="sr-only">Search candidates</label>
           <input id="candidate-search" value={search} onChange={e => setSearch(e.target.value)}
-            placeholder="Search name, phone or role..."
+            placeholder="Search name, phone, email or role..."
             className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-9 pr-4 py-3 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
         </div>
 
