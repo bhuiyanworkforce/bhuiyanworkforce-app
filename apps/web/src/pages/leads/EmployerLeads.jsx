@@ -24,7 +24,7 @@ const CONVERT_STAGES = ['replied', 'negotiating', 'won']
 // Names used in the download file name and message for each section of the list.
 const SECTION_NAMES = {
   all: 'All leads', due: 'Follow-ups due', replies: 'Replies', bounced: 'Bounced', call_list: 'WhatsApp list',
-  needs_review: 'Needs review', flagged_passed: 'Passed after flag', held: 'Held', scheduled: 'Scheduled',
+  needs_review: 'Needs review', flagged_passed: 'Passed after flag', held: 'Held', not_passed: 'Not passed', scheduled: 'Scheduled',
 }
 
 // A button that builds a download and shows the result or the error next to it.
@@ -1428,8 +1428,11 @@ export default function EmployerLeads() {
   const flaggedCount = leads.filter(flaggedPassed).length
   const isHeld = l => l.vetting_status === 'hold' && !['won', 'lost'].includes(l.stage)
   const heldCount = leads.filter(isHeld).length
+  // Every lead whose vetting is not passed (pending, hold or refused). These are the ones the queue skips.
+  const isNotPassed = l => l.vetting_status !== 'passed' && !['won', 'lost'].includes(l.stage)
+  const notPassedCount = leads.filter(isNotPassed).length
   const filtered = leads.filter(l =>
-    (stageFilter === 'all' || (stageFilter === 'call_list' ? isCallList(l) : stageFilter === 'due' ? isDue(l) : stageFilter === 'replies' ? isReply(l) : stageFilter === 'bounced' ? isBounced(l) : stageFilter === 'needs_review' ? needsReview(l) : stageFilter === 'flagged_passed' ? flaggedPassed(l) : stageFilter === 'held' ? isHeld(l) : l.stage === stageFilter)) &&
+    (stageFilter === 'all' || (stageFilter === 'call_list' ? isCallList(l) : stageFilter === 'due' ? isDue(l) : stageFilter === 'replies' ? isReply(l) : stageFilter === 'bounced' ? isBounced(l) : stageFilter === 'needs_review' ? needsReview(l) : stageFilter === 'flagged_passed' ? flaggedPassed(l) : stageFilter === 'held' ? isHeld(l) : stageFilter === 'not_passed' ? isNotPassed(l) : l.stage === stageFilter)) &&
     (l.company_name?.toLowerCase().includes(q) || l.country?.toLowerCase().includes(q) || matchesEmailOrPhone(search, l.contact_email, l.contact_phone) || l.cc_email?.toLowerCase().includes(q))
   )
   if (stageFilter === 'due') filtered.sort((a, b) => a.next_follow_up.localeCompare(b.next_follow_up))   // oldest first
@@ -1480,10 +1483,10 @@ export default function EmployerLeads() {
       </div>
 
       <div className="flex gap-2 overflow-x-auto pb-1">
-        {['all', 'due', 'replies', 'bounced', 'call_list', 'needs_review', 'flagged_passed', 'held', 'scheduled', ...STAGES].map(s => (
+        {['all', 'due', 'replies', 'bounced', 'call_list', 'needs_review', 'flagged_passed', 'held', 'not_passed', 'scheduled', ...STAGES].map(s => (
           <button key={s} type="button" onClick={() => { setStageFilter(s); setPage(1) }}
             className={`flex-none text-xs font-bold px-3 py-1.5 rounded-full capitalize border ${stageFilter === s ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/50' : 'bg-slate-900 text-slate-400 border-slate-800'}`}>
-            {s === 'due' ? `Follow-ups due (${dueCount})` : s === 'replies' ? `Replies (${replyCount})` : s === 'call_list' ? `WhatsApp list (${callCount})` : s === 'bounced' ? `Bounced (${bouncedCount})` : s === 'needs_review' ? `Needs review (${reviewCount})` : s === 'flagged_passed' ? `Passed after flag (${flaggedCount})` : s === 'held' ? `Held (${heldCount})` : s === 'scheduled' ? `Scheduled (${scheduledCount})${alertCount > 0 ? ` ⚠ ${alertCount}` : ''}` : s}
+            {s === 'due' ? `Follow-ups due (${dueCount})` : s === 'replies' ? `Replies (${replyCount})` : s === 'call_list' ? `WhatsApp list (${callCount})` : s === 'bounced' ? `Bounced (${bouncedCount})` : s === 'needs_review' ? `Needs review (${reviewCount})` : s === 'flagged_passed' ? `Passed after flag (${flaggedCount})` : s === 'held' ? `Held (${heldCount})` : s === 'not_passed' ? `Not passed (${notPassedCount})` : s === 'scheduled' ? `Scheduled (${scheduledCount})${alertCount > 0 ? ` ⚠ ${alertCount}` : ''}` : s}
           </button>
         ))}
       </div>
@@ -1539,7 +1542,7 @@ export default function EmployerLeads() {
                         {stageFilter === 'bounced' && (
                           <p className="text-amber-400/80 text-xs truncate">Bounced address: {l.contact_email || 'none'}{l.contact_phone ? ' · has phone' : ''}</p>
                         )}
-                        {(stageFilter === 'needs_review' || stageFilter === 'flagged_passed' || stageFilter === 'held') && l.vetting_notes && (
+                        {(stageFilter === 'needs_review' || stageFilter === 'flagged_passed' || stageFilter === 'held' || stageFilter === 'not_passed') && l.vetting_notes && (
                           <p className="text-amber-400/80 text-xs truncate">{l.vetting_notes.replace(/^Auto-vet:\s*(left for you:\s*)?/, '')}</p>
                         )}
                       </div>
