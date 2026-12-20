@@ -497,7 +497,9 @@ async function sendLeadEmail(env, supabase, leadId, subject, text, actorId, opts
     // Every lead record that uses this same address (as To or as CC), so a duplicate lead cannot be a way around the cap.
     leadIdsUsingAddress(supabase, addr),
   ])
-  if (dayErr || !sameAddress) return { status: 500, error: 'Could not check send limits' }
+  // A failed lookup here is usually temporary (for example the Worker ran out of calls in this run), so it is marked
+  // transient: a scheduled email is put back for the next run instead of being dropped.
+  if (dayErr || !sameAddress) return { status: 500, error: `Could not check send limits (${dayErr?.message ?? 'address lookup failed'})`, transient: true }
   const dailyLimit = opts.auto
     ? autoDailyCap(env)
     : Math.min(Number(env.LEADS_DAILY_EMAIL_LIMIT) || MAX_EMAILS_PER_DAY, MAX_EMAILS_PER_DAY)
@@ -507,7 +509,7 @@ async function sendLeadEmail(env, supabase, leadId, subject, text, actorId, opts
     return { status: 429, error: `Daily limit of ${dailyLimit} ${opts.auto ? 'automatic follow-ups' : 'emails'} reached. Try again tomorrow.`, dailyLimitHit: true }
   }
   const sentToAddress = await emailsSentToLeads(supabase, [...sameAddress, lead.id])
-  if (sentToAddress === null) return { status: 500, error: 'Could not check send limits' }
+  if (sentToAddress === null) return { status: 500, error: 'Could not check send limits (sent-count lookup failed)', transient: true }
   if ((sentToAddress ?? 0) >= MAX_EMAILS_PER_ADDRESS) {
     return { status: 429, error: `Already sent ${MAX_EMAILS_PER_ADDRESS} emails to this address (the first email and one follow-up). No further emails will be sent to it. Use WhatsApp or a phone call instead.` }
   }
@@ -519,7 +521,7 @@ async function sendLeadEmail(env, supabase, leadId, subject, text, actorId, opts
   if (cc) {
     const ccLeadIds = await leadIdsUsingAddress(supabase, cc)
     const sentToCc = ccLeadIds ? await emailsSentToLeads(supabase, [...ccLeadIds, lead.id]) : null
-    if (sentToCc === null) return { status: 500, error: 'Could not check send limits' }
+    if (sentToCc === null) return { status: 500, error: 'Could not check send limits (CC lookup failed)', transient: true }
     if (sentToCc >= MAX_EMAILS_PER_ADDRESS) { ccSkipped = `${cc} already received ${MAX_EMAILS_PER_ADDRESS} emails`; cc = null }
   }
 
@@ -1377,8 +1379,9 @@ export async function runScheduledSends(env) {
     const result = await sendLeadEmail(env, supabase, row.id, row.scheduled_subject ?? '', row.scheduled_body ?? '', row.scheduled_by)
     if (result.success) { out.sent += 1; continue }
 
-    if (result.dailyLimitHit) {
-      // Put it back for the next run and stop for now.
+    if (result.dailyLimitHit || result.transient) {
+      // Put it back for the next run and stop for now. (A temporary lookup failure is retried; the 24 hour
+      // late rule above still drops it if it keeps failing.)
       await supabase.from('employer_leads').update({
         scheduled_send_at: row.scheduled_send_at, scheduled_subject: row.scheduled_subject,
         scheduled_body: row.scheduled_body, scheduled_by: row.scheduled_by,
