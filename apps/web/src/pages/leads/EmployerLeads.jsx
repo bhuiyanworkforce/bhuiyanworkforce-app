@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { fetchAll } from '../../lib/fetchAll'
-import { safeDelete, todayISO } from '../../lib/utils'
+import { safeDelete, todayISO, matchesEmailOrPhone } from '../../lib/utils'
 import {
   Plus, Search, Target, X, ChevronRight, AlertTriangle, RefreshCw, Trash2,
   Mail, MessageCircle, ShieldCheck, ArrowRightCircle, Ban, CalendarClock, Upload, Reply, Inbox, ChevronLeft, Download,
@@ -1293,7 +1293,7 @@ export default function EmployerLeads() {
   const heldCount = leads.filter(isHeld).length
   const filtered = leads.filter(l =>
     (stageFilter === 'all' || (stageFilter === 'call_list' ? isCallList(l) : stageFilter === 'due' ? isDue(l) : stageFilter === 'replies' ? isReply(l) : stageFilter === 'bounced' ? isBounced(l) : stageFilter === 'needs_review' ? needsReview(l) : stageFilter === 'flagged_passed' ? flaggedPassed(l) : stageFilter === 'held' ? isHeld(l) : l.stage === stageFilter)) &&
-    (l.company_name?.toLowerCase().includes(q) || l.country?.toLowerCase().includes(q))
+    (l.company_name?.toLowerCase().includes(q) || l.country?.toLowerCase().includes(q) || matchesEmailOrPhone(search, l.contact_email, l.contact_phone) || l.cc_email?.toLowerCase().includes(q))
   )
   if (stageFilter === 'due') filtered.sort((a, b) => a.next_follow_up.localeCompare(b.next_follow_up))   // oldest first
   const selected = leads.find(l => l.id === selectedId) ?? null
@@ -1338,7 +1338,7 @@ export default function EmployerLeads() {
       <div className="relative">
         <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
         <label htmlFor="lead-search" className="sr-only">Search leads</label>
-        <input id="lead-search" value={search} onChange={e => { setSearch(e.target.value); setPage(1) }} placeholder="Search by company or country..."
+        <input id="lead-search" value={search} onChange={e => { setSearch(e.target.value); setPage(1) }} placeholder="Search company, country, email or phone..."
           className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-9 pr-4 py-3 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
       </div>
 
