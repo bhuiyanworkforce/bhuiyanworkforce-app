@@ -1,7 +1,7 @@
 import PropTypes from 'prop-types'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
-import { safeDelete } from '../../lib/utils'
+import { safeDelete, matchesEmailOrPhone } from '../../lib/utils'
 import { Plus, Search, Globe, X, ChevronRight, AlertTriangle, RefreshCw, Trash2, Pencil } from 'lucide-react'
 import { ListSkeleton } from '../../components/Skeleton'
 
@@ -344,7 +344,7 @@ export default function Agents() {
   const withRisk = agents.map(a => ({ ...a, risk: computeRisk(a) }))
   const filtered = withRisk
     .filter(a => riskFilter === 'all' || a.risk.level === riskFilter)
-    .filter(a => a.name?.toLowerCase().includes(search.toLowerCase()) || a.country?.toLowerCase().includes(search.toLowerCase()))
+    .filter(a => a.name?.toLowerCase().includes(search.toLowerCase()) || a.country?.toLowerCase().includes(search.toLowerCase()) || matchesEmailOrPhone(search, a.contact_email, a.contact_phone))
     .sort((a, b) => b.risk.total - a.risk.total)
 
   const counts = { high: 0, medium: 0, low: 0 }
@@ -370,7 +370,7 @@ export default function Agents() {
       <div className="relative">
         <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
         <label htmlFor="agent-search" className="sr-only">Search agents</label>
-        <input id="agent-search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by name or country..." className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-9 pr-4 py-3 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+        <input id="agent-search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search name, country, email or phone..." className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-9 pr-4 py-3 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
       </div>
 
       <div className="flex gap-2 overflow-x-auto pb-1">
