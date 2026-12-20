@@ -1,7 +1,7 @@
 import PropTypes from 'prop-types'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
-import { safeDelete } from '../../lib/utils'
+import { safeDelete, matchesEmailOrPhone } from '../../lib/utils'
 import { Plus, Search, Building2, X, ChevronRight, AlertTriangle, RefreshCw, Trash2 } from 'lucide-react'
 import { Spinner, ListSkeleton } from '../../components/Skeleton'
 
@@ -225,7 +225,7 @@ export default function Vendors() {
   }
 
   const filtered = vendors.filter(v =>
-    v.name?.toLowerCase().includes(search.toLowerCase()) || v.phone?.includes(search)
+    v.name?.toLowerCase().includes(search.toLowerCase()) || matchesEmailOrPhone(search, v.email, v.phone)
   )
 
   return (
