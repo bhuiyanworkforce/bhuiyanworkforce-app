@@ -1,7 +1,7 @@
 import PropTypes from 'prop-types'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
-import { safeDelete } from '../../lib/utils'
+import { safeDelete, matchesEmailOrPhone } from '../../lib/utils'
 import { Plus, Search, Handshake, X, ChevronRight, AlertTriangle, RefreshCw, Trash2, Pencil } from 'lucide-react'
 import { ListSkeleton } from '../../components/Skeleton'
 
@@ -255,7 +255,8 @@ export default function Employers() {
   }
 
   const filtered = employers.filter(e =>
-    e.company_name?.toLowerCase().includes(search.toLowerCase()) || e.country?.toLowerCase().includes(search.toLowerCase())
+    e.company_name?.toLowerCase().includes(search.toLowerCase()) || e.country?.toLowerCase().includes(search.toLowerCase()) ||
+    matchesEmailOrPhone(search, e.contact_email, e.contact_phone)
   )
 
   return (
@@ -278,7 +279,7 @@ export default function Employers() {
       <div className="relative">
         <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
         <label htmlFor="employer-search" className="sr-only">Search employers</label>
-        <input id="employer-search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by company or country..." className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-9 pr-4 py-3 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+        <input id="employer-search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search company, country, email or phone..." className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-9 pr-4 py-3 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
       </div>
 
       {error ? (
