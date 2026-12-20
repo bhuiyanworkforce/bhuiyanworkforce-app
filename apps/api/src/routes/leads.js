@@ -450,6 +450,8 @@ function validCc(lead) {
   return cc
 }
 
+let lastLookupError = null   // temporary: shown in the error so the real cause is visible
+
 // Ids of every lead that uses this address, as the main address or as the CC. null if the lookup failed.
 async function leadIdsUsingAddress(supabase, addr) {
   const pattern = likeEscape(String(addr).trim())
@@ -458,7 +460,8 @@ async function leadIdsUsingAddress(supabase, addr) {
     supabase.from('employer_leads').select('id').ilike('cc_email', pattern),
   ])
   if (asTo.error || asCc.error) {
-    console.error('[leads] address lookup failed:', asTo.error?.message ?? asCc.error?.message)
+    lastLookupError = asTo.error?.message ?? asCc.error?.message
+    console.error('[leads] address lookup failed:', lastLookupError)
     return null
   }
   return [...new Set([...(asTo.data ?? []), ...(asCc.data ?? [])].map(r => r.id))]
@@ -504,7 +507,7 @@ async function sendLeadEmail(env, supabase, leadId, subject, text, actorId, opts
   // transient: a scheduled email is put back for the next run instead of being dropped.
   if (dayErr || !sameAddress) {
     console.error('[leads] send-limit check failed:', dayErr?.message ?? 'address lookup failed')
-    return { status: 500, error: `Could not check send limits (${dayErr?.message ?? 'address lookup failed'})`, transient: true }
+    return { status: 500, error: `Could not check send limits (${dayErr?.message ?? 'address lookup failed: ' + (lastLookupError ?? 'no detail')})`, transient: true }
   }
   const dailyLimit = opts.auto
     ? autoDailyCap(env)
