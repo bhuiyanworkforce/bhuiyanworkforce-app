@@ -338,20 +338,21 @@ function AutoVetModal({ onClose, onDone }) {
   const [unchecked, setUnchecked] = useState(0)
   useEscape(onClose)
 
-  async function start() {
+  async function start(recheck = false) {
     setRunning(true)
     setError('')
     let p = 0
     const f = []
     let u = 0
     try {
-      for (let round = 0; round < 60; round++) {
-        const r = await callLeadsApi('/auto-vet', {}, { retries: 3 })
-        p += r.passed
+      for (let round = 0; round < (recheck ? 250 : 60); round++) {
+        const r = await callLeadsApi('/auto-vet', recheck ? { recheck: true } : {}, { retries: 3 })
+        const good = recheck ? r.confirmed : r.passed
+        p += good
         f.push(...r.flagged)
         u += r.unchecked
         setPassed(p); setFlagged([...f]); setUnchecked(u)
-        if (r.remaining === 0 || (r.passed + r.flagged.length === 0)) break
+        if (r.remaining === 0 || (good + r.flagged.length === 0)) break
       }
       setFinished(true)
       onDone()
@@ -371,7 +372,7 @@ function AutoVetModal({ onClose, onDone }) {
         </div>
         <div className="p-5 pb-10 flex flex-col gap-4">
           {error && <p className="text-red-400 text-sm bg-red-500/10 px-4 py-2 rounded-xl">{error}</p>}
-          <p className="text-slate-500 text-xs">Passes every pending lead whose email is on a company domain (not Gmail, Yahoo and similar) and whose domain can receive mail. It does not check any company registry, so those leads are marked auto-vetted, not registry-checked. Anything else stays pending for you, with a note saying why. Leads you have already touched are left alone.</p>
+          <p className="text-slate-500 text-xs">Passes every pending lead whose email is on a company domain (not Gmail, Yahoo and similar) and whose domain has a mail server (MX record). A domain with no mail server goes to Needs review. It does not check any company registry, so those leads are marked auto-vetted, not registry-checked. Anything else stays pending for you, with a note saying why. Leads you have already touched are left alone.</p>
           {(running || finished) && (
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 text-sm flex flex-col gap-1">
               <p className="text-slate-200"><span className="font-bold text-emerald-400">{passed}</span> passed</p>
@@ -389,10 +390,17 @@ function AutoVetModal({ onClose, onDone }) {
           {finished ? (
             <button type="button" onClick={onClose} className="w-full bg-slate-800 text-slate-200 py-3 rounded-xl font-bold text-sm">Done</button>
           ) : (
-            <button type="button" onClick={start} disabled={running}
-              className="w-full bg-gradient-to-r from-emerald-500 to-teal-600 text-white py-3 rounded-xl font-bold text-sm disabled:opacity-50">
-              {running ? 'Vetting…' : 'Start auto-vetting'}
-            </button>
+            <>
+              <button type="button" onClick={() => start(false)} disabled={running}
+                className="w-full bg-gradient-to-r from-emerald-500 to-teal-600 text-white py-3 rounded-xl font-bold text-sm disabled:opacity-50">
+                {running ? 'Vetting…' : 'Start auto-vetting'}
+              </button>
+              <button type="button" onClick={() => start(true)} disabled={running}
+                className="w-full bg-slate-800 text-slate-200 py-3 rounded-xl font-bold text-sm disabled:opacity-50">
+                Re-check leads already passed for a mail server
+              </button>
+              <p className="text-slate-500 text-xs">The re-check looks only at auto-vetted leads that have not been emailed or scheduled. Any with no MX record go back to Needs review, where you can delete them.</p>
+            </>
           )}
         </div>
       </div>
@@ -488,6 +496,7 @@ function QueueEmailsModal({ onClose, onDone }) {
   const [error, setError] = useState('')
   const [plan, setPlan] = useState([])
   const [skipped, setSkipped] = useState([])
+  const [counts, setCounts] = useState(null)
   const [result, setResult] = useState(null)
   const [previewing, setPreviewing] = useState(null)
   useEscape(onClose)
@@ -500,6 +509,7 @@ function QueueEmailsModal({ onClose, onDone }) {
         if (cancelled) return
         setPlan(r.plan ?? [])
         setSkipped(r.skipped ?? [])
+        setCounts({ loaded: r.loaded ?? 0, noDraft: r.no_draft ?? 0, ceiling: !!r.hit_ceiling })
       } catch (err) {
         if (!cancelled) setError(friendlyError(err))
       } finally {
@@ -564,6 +574,12 @@ function QueueEmailsModal({ onClose, onDone }) {
                       <button type="button" onClick={() => setPreviewing(p)} className="text-xs text-indigo-300 underline">Preview email</button>
                     </li>
                   )} />
+                  {counts && (
+                    <p className="text-slate-500 text-xs">
+                      {counts.loaded} leads checked: {plan.length} ready, {skipped.length} not queued. {counts.noDraft} more are waiting but have no saved email, so they are not in this list.
+                      {counts.ceiling ? ' The safety ceiling was reached, so preview again after confirming.' : ''}
+                    </p>
+                  )}
                   {skipped.length > 0 && (
                     <div className="flex flex-col gap-2">
                       <p className="text-amber-400 text-sm font-semibold">{skipped.length} not queued</p>
