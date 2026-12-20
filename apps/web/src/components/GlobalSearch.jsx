@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 import { Search, X, User, Stamp, FileText, Wallet, ChevronRight, AlertTriangle } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
+import { candidateContactClauses } from '../lib/utils'
 
 const RESULT_TYPES = {
   candidate: { icon: User,     color: 'text-emerald-400', bg: 'bg-emerald-500/15', label: 'Candidate' },
@@ -43,6 +44,8 @@ export default function GlobalSearch() {
     // is treated as a literal character, not a wildcard pattern.
     const safe = q.replace(/[%_\\]/g, '\\$&')
     const term = `%${safe}%`
+    // Commas, brackets and quotes would break PostgREST's or() syntax.
+    const cleaned = safe.replace(/[,()"]/g, ' ').trim()
 
     try {
       // FIX: allSettled so one failing source (e.g. RLS on invoices) doesn't
@@ -50,8 +53,8 @@ export default function GlobalSearch() {
       // below are preserved — they now fire only when ALL sources fail.
       const [r0, r1, r2, r3] = await Promise.allSettled([
         supabase.from('candidates')
-          .select('id, full_name, phone, nationality')
-          .or(`full_name.ilike.${term},phone.ilike.${term}`)
+          .select('id, full_name, phone, email, nationality')
+          .or([`full_name.ilike.${term}`, ...candidateContactClauses(cleaned)].join(','))
           .is('archived_at', null)
           .limit(4),
         supabase.from('passports')
@@ -82,7 +85,7 @@ export default function GlobalSearch() {
         ...(candidates || []).map(c => ({
           id: c.id, type: 'candidate',
           title: c.full_name,
-          subtitle: `${c.phone || ''} · ${c.nationality || ''}`,
+          subtitle: [c.phone, c.email, c.nationality].filter(Boolean).join(' · '),
           path: '/candidates',
           data: c,
         })),
@@ -181,7 +184,7 @@ export default function GlobalSearch() {
               value={query}
               onChange={e => setQuery(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Search candidates, passports, invoices..."
+              placeholder="Search name, phone, email, passport, invoice..."
               className="flex-1 bg-transparent text-slate-100 text-base placeholder-slate-500 focus:outline-none"
               aria-label="Search"
               aria-autocomplete="list"
