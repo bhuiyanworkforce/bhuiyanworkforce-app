@@ -491,7 +491,7 @@ async function sendLeadEmail(env, supabase, leadId, subject, text, actorId, opts
   // Caps. Both are counted from the activity log so they survive restarts.
   const since = new Date(dhakaDayStartMs(Date.now())).toISOString()   // start of today in Dhaka
   const addr = String(lead.contact_email ?? '').trim()
-  const [{ count: sentToday, error: dayErr }, { data: sameAddress, error: addrErr }] = await Promise.all([
+  const [{ count: sentToday, error: dayErr }, sameAddress] = await Promise.all([
     // Automatic follow-ups are counted in their own daily budget, so they never use up the
     // owner's budget for first emails, and the other way round.
     (() => {
