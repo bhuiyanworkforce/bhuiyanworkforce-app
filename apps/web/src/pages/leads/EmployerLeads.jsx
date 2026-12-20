@@ -24,7 +24,7 @@ const CONVERT_STAGES = ['replied', 'negotiating', 'won']
 // Names used in the download file name and message for each section of the list.
 const SECTION_NAMES = {
   all: 'All leads', due: 'Follow-ups due', replies: 'Replies', bounced: 'Bounced', call_list: 'WhatsApp list',
-  needs_review: 'Needs review', flagged_passed: 'Passed after flag', held: 'Held', not_passed: 'Not passed', scheduled: 'Scheduled',
+  needs_review: 'Needs review', flagged_passed: 'Passed after flag', held: 'Held', scheduled: 'Scheduled',
 }
 
 // A button that builds a download and shows the result or the error next to it.
@@ -509,7 +509,7 @@ function QueueEmailsModal({ onClose, onDone }) {
         if (cancelled) return
         setPlan(r.plan ?? [])
         setSkipped(r.skipped ?? [])
-        setCounts({ loaded: r.loaded ?? 0, noDraft: r.no_draft ?? 0, ceiling: !!r.hit_ceiling })
+        setCounts({ loaded: r.loaded ?? 0, noDraft: r.no_draft ?? 0, ceiling: !!r.hit_ceiling, waiting: r.waiting ?? 0, days: r.horizon_days ?? 60, perDay: r.per_day ?? 20 })
       } catch (err) {
         if (!cancelled) setError(friendlyError(err))
       } finally {
@@ -574,15 +574,18 @@ function QueueEmailsModal({ onClose, onDone }) {
                       <button type="button" onClick={() => setPreviewing(p)} className="text-xs text-indigo-300 underline">Preview email</button>
                     </li>
                   )} />
+                  {counts && counts.waiting > 0 && (
+                    <p className="text-slate-400 text-xs bg-slate-900 border border-slate-800 rounded-xl px-3 py-2">{counts.waiting} good leads do not fit in the next {counts.days} days at {counts.perDay} a day. They are not blocked. They will be queued by a later preview as days pass.</p>
+                  )}
                   {counts && (
                     <p className="text-slate-500 text-xs">
-                      {counts.loaded} leads checked: {plan.length} ready, {skipped.length} not queued. {counts.noDraft} more are waiting but have no saved email, so they are not in this list.
+                      {counts.loaded} leads checked: {plan.length} ready, {skipped.length} blocked, {counts.waiting} waiting for a free day. {counts.noDraft} more have no saved email, so they are not counted.
                       {counts.ceiling ? ' The safety ceiling was reached, so preview again after confirming.' : ''}
                     </p>
                   )}
                   {skipped.length > 0 && (
                     <div className="flex flex-col gap-2">
-                      <p className="text-amber-400 text-sm font-semibold">{skipped.length} not queued</p>
+                      <p className="text-amber-400 text-sm font-semibold">{skipped.length} blocked</p>
                       <ul className="flex flex-col gap-1">
                         {skipped.slice(0, 60).map((x, i) => <li key={`${x.id ?? x.company_name}-${i}`} className="text-slate-500 text-xs"><span className="text-slate-300">{x.company_name}</span>: {x.reason}</li>)}
                         {skipped.length > 60 && <li className="text-slate-500 text-xs">and {skipped.length - 60} more.</li>}
@@ -1426,13 +1429,10 @@ export default function EmployerLeads() {
   // Leads that auto-vetting flagged but that were then passed by hand and not yet emailed.
   const flaggedPassed = l => l.vetting_status === 'passed' && /^Auto-vet: left for you/.test(l.vetting_notes ?? '') && !l.first_contacted_at && !l.do_not_contact
   const flaggedCount = leads.filter(flaggedPassed).length
-  const isHeld = l => l.vetting_status === 'hold' && !['won', 'lost'].includes(l.stage)
+  const isHeld = l => ['hold', 'refused'].includes(l.vetting_status) && !['won', 'lost'].includes(l.stage)   // pending ones are under Needs review
   const heldCount = leads.filter(isHeld).length
-  // Every lead whose vetting is not passed (pending, hold or refused). These are the ones the queue skips.
-  const isNotPassed = l => l.vetting_status !== 'passed' && !['won', 'lost'].includes(l.stage)
-  const notPassedCount = leads.filter(isNotPassed).length
   const filtered = leads.filter(l =>
-    (stageFilter === 'all' || (stageFilter === 'call_list' ? isCallList(l) : stageFilter === 'due' ? isDue(l) : stageFilter === 'replies' ? isReply(l) : stageFilter === 'bounced' ? isBounced(l) : stageFilter === 'needs_review' ? needsReview(l) : stageFilter === 'flagged_passed' ? flaggedPassed(l) : stageFilter === 'held' ? isHeld(l) : stageFilter === 'not_passed' ? isNotPassed(l) : l.stage === stageFilter)) &&
+    (stageFilter === 'all' || (stageFilter === 'call_list' ? isCallList(l) : stageFilter === 'due' ? isDue(l) : stageFilter === 'replies' ? isReply(l) : stageFilter === 'bounced' ? isBounced(l) : stageFilter === 'needs_review' ? needsReview(l) : stageFilter === 'flagged_passed' ? flaggedPassed(l) : stageFilter === 'held' ? isHeld(l) : l.stage === stageFilter)) &&
     (l.company_name?.toLowerCase().includes(q) || l.country?.toLowerCase().includes(q) || matchesEmailOrPhone(search, l.contact_email, l.contact_phone) || l.cc_email?.toLowerCase().includes(q))
   )
   if (stageFilter === 'due') filtered.sort((a, b) => a.next_follow_up.localeCompare(b.next_follow_up))   // oldest first
@@ -1483,10 +1483,11 @@ export default function EmployerLeads() {
       </div>
 
       <div className="flex gap-2 overflow-x-auto pb-1">
-        {['all', 'due', 'replies', 'bounced', 'call_list', 'needs_review', 'flagged_passed', 'held', 'not_passed', 'scheduled', ...STAGES].map(s => (
+        {['all', 'due', 'replies', 'bounced', 'call_list', 'needs_review', 'flagged_passed', 'held', 'scheduled', ...STAGES.filter(x => x !== 'replied' && x !== 'negotiating')].map(s => (   // the Replies chip already covers replied and negotiating
+
           <button key={s} type="button" onClick={() => { setStageFilter(s); setPage(1) }}
             className={`flex-none text-xs font-bold px-3 py-1.5 rounded-full capitalize border ${stageFilter === s ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/50' : 'bg-slate-900 text-slate-400 border-slate-800'}`}>
-            {s === 'due' ? `Follow-ups due (${dueCount})` : s === 'replies' ? `Replies (${replyCount})` : s === 'call_list' ? `WhatsApp list (${callCount})` : s === 'bounced' ? `Bounced (${bouncedCount})` : s === 'needs_review' ? `Needs review (${reviewCount})` : s === 'flagged_passed' ? `Passed after flag (${flaggedCount})` : s === 'held' ? `Held (${heldCount})` : s === 'not_passed' ? `Not passed (${notPassedCount})` : s === 'scheduled' ? `Scheduled (${scheduledCount})${alertCount > 0 ? ` ⚠ ${alertCount}` : ''}` : s}
+            {s === 'due' ? `Follow-ups due (${dueCount})` : s === 'replies' ? `Replies (${replyCount})` : s === 'call_list' ? `WhatsApp list (${callCount})` : s === 'bounced' ? `Bounced (${bouncedCount})` : s === 'needs_review' ? `Needs review (${reviewCount})` : s === 'flagged_passed' ? `Passed after flag (${flaggedCount})` : s === 'held' ? `Held (${heldCount})` : s === 'scheduled' ? `Scheduled (${scheduledCount})${alertCount > 0 ? ` ⚠ ${alertCount}` : ''}` : s}
           </button>
         ))}
       </div>
@@ -1542,7 +1543,7 @@ export default function EmployerLeads() {
                         {stageFilter === 'bounced' && (
                           <p className="text-amber-400/80 text-xs truncate">Bounced address: {l.contact_email || 'none'}{l.contact_phone ? ' · has phone' : ''}</p>
                         )}
-                        {(stageFilter === 'needs_review' || stageFilter === 'flagged_passed' || stageFilter === 'held' || stageFilter === 'not_passed') && l.vetting_notes && (
+                        {(stageFilter === 'needs_review' || stageFilter === 'flagged_passed' || stageFilter === 'held') && l.vetting_notes && (
                           <p className="text-amber-400/80 text-xs truncate">{l.vetting_notes.replace(/^Auto-vet:\s*(left for you:\s*)?/, '')}</p>
                         )}
                       </div>
