@@ -6,7 +6,7 @@ import { fetchAll } from '../../lib/fetchAll'
 import { safeDelete, todayISO, matchesEmailOrPhone } from '../../lib/utils'
 import {
   Plus, Search, Target, X, ChevronRight, AlertTriangle, RefreshCw, Trash2,
-  Mail, MessageCircle, ShieldCheck, ArrowRightCircle, Ban, CalendarClock, Upload, Reply, Inbox, ChevronLeft, Download,
+  Mail, MessageCircle, ShieldCheck, ArrowRightCircle, Ban, CalendarClock, Upload, Reply, Inbox, ChevronLeft, Download, Pencil,
 } from 'lucide-react'
 import { ListSkeleton } from '../../components/Skeleton'
 import ImportLeadsModal from './ImportLeadsModal'
@@ -794,10 +794,118 @@ EmailModal.propTypes = {
 }
 
 // ── Lead detail ────────────────────────────────────────────────────────────────
+// ── Edit lead ──────────────────────────────────────────────────────────────────
+const EDIT_FIELDS = [
+  ['company_name', 'Company'], ['country', 'Country'], ['industry', 'Industry'], ['website', 'Website'],
+  ['source_type', 'Found through'], ['source_url', 'Source link'],
+  ['contact_name', 'Contact name'], ['contact_role', 'Contact role'],
+  ['contact_email', 'Email'], ['cc_email', 'CC email'], ['contact_phone', 'Phone'],
+  ['roles_needed', 'Roles'], ['notes', 'Notes'],
+]
+
+function EditLeadModal({ lead, onClose, onSaved }) {
+  const [form, setForm] = useState(() => Object.fromEntries(EDIT_FIELDS.map(([k]) => [k, lead[k] ?? ''])))
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const set = (k, v) => setForm(p => ({ ...p, [k]: v }))
+  useEscape(onClose)
+
+  const clean = Object.fromEntries(EDIT_FIELDS.map(([k]) => [k, String(form[k] ?? '').trim() || null]))
+  const changed = EDIT_FIELDS.filter(([k]) => (clean[k] ?? null) !== (lead[k] ?? null))
+  const emailChanged = (clean.contact_email ?? null) !== (lead.contact_email ?? null)
+
+  async function handleSave() {
+    if (!clean.company_name) { setError('Company name is required'); return }
+    if (!clean.source_url) { setError('Add the link where you found this company'); return }
+    if (clean.contact_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean.contact_email)) { setError('The contact email is not a valid email address'); return }
+    const ccProblem = ccEmailProblem(clean.cc_email, clean.contact_email)
+    if (ccProblem) { setError(ccProblem); return }
+    if (changed.length === 0) { onClose(); return }
+    setSaving(true)
+    setError('')
+    const patch = {
+      ...Object.fromEntries(changed.map(([k]) => [k, clean[k]])),
+      // A corrected address gets a fresh start: clear the bounce flag, as the
+      // "Corrected email address" box does.
+      ...(emailChanged ? { email_bounced: false, email_bounced_at: null } : {}),
+    }
+    const { data, error: err } = await supabase
+      .from('employer_leads').update(patch).eq('id', lead.id).select().maybeSingle()
+    if (err || !data) {
+      setError(err?.code === '23505' ? 'This company is already in your leads for that country' : err ? friendlyError(err) : 'Update was not saved')
+      setSaving(false)
+      return
+    }
+    onSaved(data, `Details edited: ${changed.map(([, l]) => l).join(', ')}`)
+  }
+
+  const field = (key, text, props = {}) => (
+    <label className="flex flex-col gap-1">
+      <span className="text-xs text-slate-500 font-semibold">{text}</span>
+      <input value={form[key]} onChange={e => set(key, e.target.value)} className={inputClass} {...props} />
+    </label>
+  )
+
+  return (
+    <div className="fixed inset-0 z-[60] bg-black/70 flex items-end justify-center">
+      <div role="dialog" aria-modal="true" aria-labelledby="edit-lead-title" className="bg-[#0D1626] border border-slate-800 rounded-t-2xl w-full max-w-lg max-h-[88vh] overflow-y-auto mb-16">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800 sticky top-0 bg-[#0D1626]">
+          <h2 id="edit-lead-title" className="text-slate-100 font-bold text-lg">Edit Lead</h2>
+          <button type="button" onClick={onClose} aria-label="Close"><X size={20} className="text-slate-400" /></button>
+        </div>
+        <div className="p-5 pb-10 flex flex-col gap-4">
+          {error && <p className="text-red-400 text-sm bg-red-500/10 px-4 py-2 rounded-xl">{error}</p>}
+          {field('company_name', 'Company name *')}
+          <div className="grid grid-cols-2 gap-3">
+            {field('country', 'Country')}
+            {field('industry', 'Industry', { placeholder: 'e.g. Construction' })}
+          </div>
+          {field('website', 'Website', { placeholder: 'https://' })}
+          <div className="grid grid-cols-2 gap-3">
+            <label className="flex flex-col gap-1">
+              <span className="text-xs text-slate-500 font-semibold">Found through</span>
+              <select value={form.source_type} onChange={e => set('source_type', e.target.value)} className={inputClass}>
+                {SOURCE_TYPES.map(s => <option key={s} value={s}>{label(s)}</option>)}
+              </select>
+            </label>
+            {field('source_url', 'Source link *', { placeholder: 'Registry or listing URL' })}
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            {field('contact_name', 'Contact name')}
+            {field('contact_role', 'Contact role', { placeholder: 'e.g. HR manager' })}
+          </div>
+          {field('contact_email', 'Contact email', { type: 'email' })}
+          {emailChanged && lead.scheduled_send_at && (
+            <p className="text-amber-300 text-xs -mt-2">An email is already scheduled for this lead. It will go to the new address.</p>
+          )}
+          {field('cc_email', 'CC email (optional)', { type: 'email' })}
+          {field('contact_phone', 'Contact phone', { placeholder: 'With country code' })}
+          {field('roles_needed', 'Roles they hire for')}
+          <label className="flex flex-col gap-1">
+            <span className="text-xs text-slate-500 font-semibold">Notes</span>
+            <textarea value={form.notes} onChange={e => set('notes', e.target.value)} rows={3} className={`${inputClass} resize-none`} />
+          </label>
+          <button type="button" onClick={handleSave} disabled={saving || !form.company_name.trim()}
+            className="w-full bg-gradient-to-r from-indigo-500 to-violet-600 text-white py-3 rounded-xl font-bold text-sm mt-1 disabled:opacity-50">
+            {saving ? 'Saving…' : 'Save changes'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+EditLeadModal.propTypes = {
+  lead: PropTypes.object.isRequired,
+  onClose: PropTypes.func.isRequired,
+  onSaved: PropTypes.func.isRequired,
+}
+
 function LeadDetail({ lead, onClose, onChanged }) {
   const [activities, setActivities] = useState([])
   const [note, setNote] = useState('')
   const [showEmail, setShowEmail] = useState(false)
+  const [showEdit, setShowEdit] = useState(false)
   const [busy, setBusy] = useState(false)
   const [fixedEmail, setFixedEmail] = useState('')
   const [ccEmail, setCcEmail] = useState(lead.cc_email || '')
@@ -912,6 +1020,8 @@ function LeadDetail({ lead, onClose, onChanged }) {
           <p className="text-slate-100 font-bold text-sm truncate">{lead.company_name}</p>
           <p className="text-slate-500 text-xs">{[lead.country, lead.industry].filter(Boolean).join(' · ') || 'No details set'}</p>
         </div>
+        <button type="button" onClick={() => setShowEdit(true)} aria-label="Edit lead details"
+          className="text-slate-400 hover:text-slate-200 p-1"><Pencil size={18} /></button>
         <span className={`text-xs font-bold px-2.5 py-1 rounded-full capitalize ${stageStyle.bg} ${stageStyle.text}`}>{lead.stage}</span>
       </div>
 
@@ -1104,6 +1214,17 @@ function LeadDetail({ lead, onClose, onChanged }) {
           )}
         </div>
       </div>
+
+      {showEdit && (
+        <EditLeadModal lead={lead} onClose={() => setShowEdit(false)}
+          onSaved={(data, summary) => {
+            setShowEdit(false)
+            setCcEmail(data.cc_email || '')
+            setMessage('Details saved.')
+            onChanged(data)
+            logActivity('note', summary)
+          }} />
+      )}
 
       {showEmail && (
         <EmailModal lead={lead} onClose={() => setShowEmail(false)}
