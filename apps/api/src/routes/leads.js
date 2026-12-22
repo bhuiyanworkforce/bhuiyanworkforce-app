@@ -80,7 +80,11 @@ async function getOwner(c) {
 function textToHtml(text) {
   return String(text)
     .split(/\n{2,}/)
-    .map(p => `<p style="font-family:Arial,sans-serif;font-size:14px;color:#222;margin:0 0 14px;">${escHtml(p).replace(/\n/g, '<br>')}</p>`)
+    .map(p => {
+      // Any Arabic in a paragraph makes it read right to left, even when it holds a long company name.
+      const rtl = /[\u0600-\u06FF]/.test(p)
+      return `<p${rtl ? ' dir="rtl"' : ''} style="font-family:Arial,sans-serif;font-size:14px;color:#222;margin:0 0 14px;">${escHtml(p).replace(/\n/g, '<br>')}</p>`
+    })
     .join('')
 }
 
