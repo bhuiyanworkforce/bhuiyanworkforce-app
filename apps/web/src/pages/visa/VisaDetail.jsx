@@ -1,9 +1,10 @@
 import PropTypes from 'prop-types'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { safeDelete } from '../../lib/utils'
 import { PREFERRED_COUNTRIES } from '../../lib/constants'
 import { visaProcess, currentStepIndex } from '../../lib/visaProcesses'
+import EmployerSelect from './EmployerSelect'
 import { X, CheckCircle, Circle, Clock, AlertCircle, Edit2, Save, Trash2 } from 'lucide-react'
 
 const STATUS_COLOR = {
@@ -44,9 +45,22 @@ export default function VisaDetail({ visa: initialVisa, onClose, onUpdated, view
     country:   initialVisa.country   || '',
     deadline:  initialVisa.deadline  || '',
     notes:     initialVisa.notes     || '',
+    employer_id: initialVisa.employer_id || '',
   })
   const [saving, setSaving] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+
+  const [employerName, setEmployerName] = useState('')
+  useEffect(() => {
+    if (viewOnly || !visa.employer_id) { setEmployerName(''); return }
+    supabase.rpc('employer_options').then(({ data }) => setEmployerName(data?.find(e => e.id === visa.employer_id)?.company_name || ''))
+  }, [visa.employer_id, viewOnly])
+
+  function reject(type) {
+    const reason = window.prompt(`${type}: reason?`)
+    if (reason === null) return
+    moveTo({ status: 'rejected', step_key: null, rejection_type: type, rejection_reason: reason.trim() || null })
+  }
 
   async function handleDelete() {
     const result = await safeDelete(supabase, 'visa_applications', 'id', visa.id)
@@ -63,7 +77,7 @@ export default function VisaDetail({ visa: initialVisa, onClose, onUpdated, view
   // A blocked write (RLS) returns no error and no row, so ask for the row back.
   async function update(patch) {
     const { data, error } = await supabase.from('visa_applications').update(patch).eq('id', visa.id).select('id')
-    if (error) { alert(`Could not save: ${error.message}`); return false }
+    if (error) { alert(error.code === '23505' ? 'This worker already has an active employer.' : `Could not save: ${error.message}`); return false }
     if (!data?.length) { alert('Not saved. Your account does not have permission to change this application.'); return false }
     setVisa(v => ({ ...v, ...patch }))
     onUpdated(patch)
@@ -76,11 +90,11 @@ export default function VisaDetail({ visa: initialVisa, onClose, onUpdated, view
     setAdvancing(false)
   }
 
-  const goToStep = step => moveTo({ status: step.status, step_key: step.key })
+  const goToStep = step => moveTo({ status: step.status, step_key: step.key, rejection_type: null, rejection_reason: null })
 
   async function saveEdit() {
     setSaving(true)
-    const patch = { ...editForm, deadline: editForm.deadline || null }
+    const patch = { ...editForm, deadline: editForm.deadline || null, employer_id: editForm.employer_id || null }
     // A new country means a different process, so the old step no longer applies.
     if (patch.country !== visa.country) patch.step_key = null
     if (await update(patch)) setEditing(false)
@@ -144,6 +158,7 @@ export default function VisaDetail({ visa: initialVisa, onClose, onUpdated, view
                 {PREFERRED_COUNTRIES.map(c => <option key={c} value={c}>{c}</option>)}
               </select>
             </div>
+            <EmployerSelect value={editForm.employer_id} onChange={v => setEditForm(f => ({ ...f, employer_id: v }))} />
             <div>
               <label htmlFor="edit-deadline" className="text-xs text-slate-500 block mb-1">Deadline</label>
               <input id="edit-deadline" type="date" value={editForm.deadline} onChange={e => setEditForm(f => ({ ...f, deadline: e.target.value }))}
@@ -167,6 +182,9 @@ export default function VisaDetail({ visa: initialVisa, onClose, onUpdated, view
           {[
             ['Visa Type', visa.visa_type],
             ['Country', visa.country],
+            ['Employer', employerName],
+            ['Outcome', rejected ? visa.rejection_type : null],
+            ['Reason', rejected ? visa.rejection_reason : null],
             ['Passport', visa.passports?.passport_no],
             ['Deadline', visa.deadline ? new Date(visa.deadline).toLocaleDateString() : null],
             ['Notes', visa.notes],
@@ -214,10 +232,12 @@ export default function VisaDetail({ visa: initialVisa, onClose, onUpdated, view
         )}
 
         {!viewOnly && !rejected && currentIndex < process.steps.findIndex(s => s.key === 'departed') && (
-          <button onClick={() => moveTo({ status: 'rejected', step_key: null })} disabled={advancing}
-            className="w-full bg-red-500/10 text-red-400 font-bold py-3 rounded-xl text-sm disabled:opacity-50">
-            Mark as Rejected
-          </button>
+          <div className="grid grid-cols-3 gap-2">
+            {['Permit Refused', 'Visa Refused', 'Withdrawn'].map(t => (
+              <button key={t} onClick={() => reject(t)} disabled={advancing}
+                className="bg-red-500/10 text-red-400 font-bold py-3 rounded-xl text-xs">{t}</button>
+            ))}
+          </div>
         )}
       </div>
     </div>

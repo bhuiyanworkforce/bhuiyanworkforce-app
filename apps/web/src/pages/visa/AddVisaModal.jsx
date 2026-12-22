@@ -3,13 +3,14 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { X } from 'lucide-react'
 import { PREFERRED_COUNTRIES } from '../../lib/constants'
+import EmployerSelect from './EmployerSelect'
 import { visaProcess } from '../../lib/visaProcesses'
 
 
 const VISA_TYPES = ['Work Permit','Visit Visa','Student Visa','Business Visa','Tourist Visa','Other']
 
 export default function AddVisaModal({ onClose, onSaved }) {
-  const [form, setForm] = useState({ candidate_id:'', passport_id:'', visa_type:'Work Permit', country:'', deadline:'', notes:'' })
+  const [form, setForm] = useState({ candidate_id:'', passport_id:'', visa_type:'Work Permit', country:'', deadline:'', notes:'', employer_id:'' })
   const [candidates, setCandidates] = useState([])
   const [passports, setPassports] = useState([])
   const [saving, setSaving] = useState(false)
@@ -53,10 +54,11 @@ export default function AddVisaModal({ onClose, onSaved }) {
       deadline: form.deadline||null,
       notes: form.notes||null,
       status: 'draft',
-      step_key: 'documents',
+      step_key: 'selected',
+      employer_id: form.employer_id||null,
       created_by: user.id,
     })
-    if (err) { setError(err.message); setSaving(false); return }
+    if (err) { setError(err.code === '23505' ? 'This worker already has an active employer.' : err.message); setSaving(false); return }
     onSaved()
   }
 
@@ -100,6 +102,7 @@ export default function AddVisaModal({ onClose, onSaved }) {
               </select>
             </label>
           </div>
+          <EmployerSelect value={form.employer_id} onChange={v=>set('employer_id',v)} />
           {form.country && (
             <div className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-slate-400">
               <p className="font-semibold text-slate-300 mb-1">{visaProcess(form.country).name} process</p>
