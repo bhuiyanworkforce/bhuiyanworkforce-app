@@ -1,6 +1,7 @@
 import PropTypes from 'prop-types'
 import { useEffect, useState } from 'react'
 import { CheckCircle, Circle, Clock } from 'lucide-react'
+import { useAuth } from '../../context/AuthContext'
 import { supabase } from '../../lib/supabase'
 import { visaProcess, currentStepIndex } from '../../lib/visaProcesses'
 
@@ -27,18 +28,23 @@ StepRow.propTypes = {
 export default function CandidateVisa({ candidateId }) {
   const [visas, setVisas] = useState([])
   const [error, setError] = useState('')
+  const { profile } = useAuth()
+  const isAgent = profile?.role === 'agent'
 
   useEffect(() => {
     let cancelled = false
-    supabase.from('visa_applications').select('id,country,visa_type,status,step_key')
-      .eq('candidate_id', candidateId).order('created_at', { ascending: false })
+    const query = isAgent
+      ? supabase.rpc('sub_agent_visa_progress', { p_candidate: candidateId })
+      : supabase.from('visa_applications').select('id,country,visa_type,status,step_key')
+        .eq('candidate_id', candidateId).order('created_at', { ascending: false })
+    query
       .then(({ data, error: err }) => {
         if (cancelled) return
         if (err) { setError('Could not load the visa steps.'); return }
         setVisas(data || [])
       })
     return () => { cancelled = true }
-  }, [candidateId])
+  }, [candidateId, isAgent])
 
   if (error) return <p className="text-red-400 text-xs bg-red-500/10 px-3 py-2 rounded-xl">{error}</p>
 

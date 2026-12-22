@@ -591,8 +591,8 @@ export default function CandidateDetail({ candidate: initialCandidate, onClose, 
             onChange={patch => setCandidate(prev => ({ ...prev, ...patch }))}
           />
 
-          {!viewOnly && (<>
           <CandidateVisa candidateId={candidate.id} />
+          {!viewOnly && (<>
 
           <div className="flex gap-2 overflow-x-auto scrollbar-hide">
             {['passports', 'invoices', 'documents'].map(t => (
