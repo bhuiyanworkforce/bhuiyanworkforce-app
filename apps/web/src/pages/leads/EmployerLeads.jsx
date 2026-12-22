@@ -6,10 +6,11 @@ import { fetchAll } from '../../lib/fetchAll'
 import { safeDelete, todayISO, matchesEmailOrPhone } from '../../lib/utils'
 import {
   Plus, Search, Target, X, ChevronRight, AlertTriangle, RefreshCw, Trash2,
-  Mail, MessageCircle, ShieldCheck, ArrowRightCircle, Ban, CalendarClock, Upload, Reply, Inbox, ChevronLeft, Download, Pencil,
+  Mail, MessageCircle, ShieldCheck, ArrowRightCircle, Ban, CalendarClock, Upload, Reply, Inbox, ChevronLeft, Download, Pencil, CalendarOff,
 } from 'lucide-react'
 import { ListSkeleton } from '../../components/Skeleton'
 import ImportLeadsModal from './ImportLeadsModal'
+import HolidaysModal from './HolidaysModal'
 import { exportLeadSection, exportScheduledSection } from './leadExport'
 
 const API_BASE = import.meta.env.VITE_API_URL ?? 'https://api.bhuiyanworkforce.com'
@@ -437,6 +438,7 @@ function EmailPreviewModal({ leadId, title, onClose }) {
           {!data && !error && <p className="text-slate-500 text-sm">Loading…</p>}
           {data && (
             <>
+              {data.from && <p className="text-slate-500 text-xs">From: <span className="text-slate-300">{data.from}</span></p>}
               <p className="text-slate-500 text-xs">To: <span className="text-slate-300">{data.to}</span></p>
               <p className="text-slate-500 text-xs">Subject: <span className="text-slate-200 font-semibold">{data.subject}</span></p>
               <pre className="whitespace-pre-wrap break-words text-slate-300 text-sm font-sans bg-slate-900 border border-slate-800 rounded-xl p-3">{data.body}</pre>
@@ -766,7 +768,7 @@ function EmailModal({ lead, onClose, onSent }) {
               <button type="button" onClick={handleCancelSchedule} disabled={sending} className="text-xs font-bold text-amber-300 underline shrink-0 disabled:opacity-50">Cancel it</button>
             </div>
           )}
-          <p className="text-slate-500 text-xs">From partnerships@bhuiyanworkforce.com to {lead.contact_email}{lead.cc_email ? `, CC ${lead.cc_email}` : ''}. {lead.first_contacted_at ? 'This is a short follow-up. ' : lead.draft_body ? 'This is the email saved with the lead. ' : ''}Read it once more before you send. An opt-out line is added automatically.</p>
+          <p className="text-slate-500 text-xs">Sent automatically from partnerships@bhuiyanworkforce.com (Europe) or rezaul@partners.bhuiyanworkforce.com (other countries); follow-ups use the mailbox of the first email. To {lead.contact_email}{lead.cc_email ? `, CC ${lead.cc_email}` : ''}. {lead.first_contacted_at ? 'This is a short follow-up. ' : lead.draft_body ? 'This is the email saved with the lead. ' : ''}Read it once more before you send. An opt-out line is added automatically.</p>
           <label className="flex flex-col gap-1">
             <span className="text-xs text-slate-500 font-semibold">Subject</span>
             <input value={subject} onChange={e => setSubject(e.target.value)} maxLength={150} className={inputClass} />
@@ -1315,6 +1317,7 @@ export default function EmployerLeads() {
   const [showImport, setShowImport] = useState(false)
   const [showQueue, setShowQueue] = useState(false)
   const [showVet, setShowVet] = useState(false)
+  const [showHolidays, setShowHolidays] = useState(false)
   const [alertCount, setAlertCount] = useState(0)
   // The dashboard links here with ?filter=due|replies|bounced or ?lead=<id>; read it once, then tidy the address.
   const [searchParams, setSearchParams] = useSearchParams()
@@ -1464,6 +1467,9 @@ export default function EmployerLeads() {
           </button>
           <button type="button" onClick={() => setShowVet(true)} aria-label="Auto-vet leads" className="p-2 rounded-xl bg-slate-800 text-slate-400">
             <ShieldCheck size={16} />
+          </button>
+          <button type="button" onClick={() => setShowHolidays(true)} aria-label="Holidays" className="p-2 rounded-xl bg-slate-800 text-slate-400">
+            <CalendarOff size={16} />
           </button>
           <button type="button" onClick={() => setShowQueue(true)} aria-label="Queue emails" className="p-2 rounded-xl bg-slate-800 text-slate-400">
             <CalendarClock size={16} />
@@ -1618,6 +1624,7 @@ export default function EmployerLeads() {
       {showAdd && <AddLeadModal onClose={() => setShowAdd(false)} onSaved={() => { setShowAdd(false); fetchLeads() }} />}
       {showVet && <AutoVetModal onClose={() => setShowVet(false)} onDone={() => fetchLeads()} />}
       {showQueue && <QueueEmailsModal onClose={() => setShowQueue(false)} onDone={() => fetchLeads()} />}
+      {showHolidays && <HolidaysModal onClose={() => setShowHolidays(false)} callApi={callLeadsApi} />}
       {showImport && <ImportLeadsModal onClose={() => setShowImport(false)} onImported={() => fetchLeads()} />}
       {selected && <LeadDetail lead={selected} onClose={() => setSelectedId(null)} onChanged={handleChanged} />}
     </div>
