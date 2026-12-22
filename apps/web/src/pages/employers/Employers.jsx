@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { safeDelete, matchesEmailOrPhone } from '../../lib/utils'
 import { Plus, Search, Handshake, X, ChevronRight, AlertTriangle, RefreshCw, Trash2, Pencil } from 'lucide-react'
+import { COUNTRIES, INDUSTRIES } from '../../lib/employerOptions'
+import EmployerDemand from './EmployerDemand'
 import { ListSkeleton } from '../../components/Skeleton'
 
 const CONTRACT_STATUSES = ['prospect', 'negotiating', 'active', 'inactive']
@@ -48,6 +50,7 @@ function AddEmployerModal({ onClose, onSaved, employer = null }) {
 
   async function handleSave() {
     if (!form.company_name.trim()) { setError('Company name is required'); return }
+    if (form.country && form.country !== employer?.country && !COUNTRIES.includes(form.country)) { setError('Pick a country from the list'); return }
     setSaving(true)
     const { data: { session } } = await supabase.auth.getSession()
     const user = session?.user
@@ -95,11 +98,16 @@ function AddEmployerModal({ onClose, onSaved, employer = null }) {
           <div className="grid grid-cols-2 gap-3">
             <label className="flex flex-col gap-1">
               <span className="text-xs text-slate-500 font-semibold">Country</span>
-              <input value={form.country} onChange={e => set('country', e.target.value)} className={inputClass} />
+              <input list="employer-countries" value={form.country} onChange={e => set('country', e.target.value)} placeholder="Type to search" className={inputClass} />
+              <datalist id="employer-countries">{COUNTRIES.map(c => <option key={c} value={c} />)}</datalist>
             </label>
             <label className="flex flex-col gap-1">
               <span className="text-xs text-slate-500 font-semibold">Industry</span>
-              <input value={form.industry} onChange={e => set('industry', e.target.value)} placeholder="e.g. Hospitality" className={inputClass} />
+              <select value={form.industry} onChange={e => set('industry', e.target.value)} className={inputClass}>
+                <option value="">— Select —</option>
+                {form.industry && !INDUSTRIES.includes(form.industry) && <option value={form.industry}>{form.industry}</option>}
+                {INDUSTRIES.map(i => <option key={i} value={i}>{i}</option>)}
+              </select>
             </label>
           </div>
 
@@ -187,6 +195,8 @@ function EmployerDetail({ employer, onClose, onEdit }) {
             </div>
           ))}
         </div>
+
+        <EmployerDemand employerId={employer.id} />
 
         {employer.notes && (
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
