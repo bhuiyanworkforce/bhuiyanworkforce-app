@@ -110,7 +110,7 @@ export default function AddVisaModal({ onClose, onSaved }) {
             </div>
           )}
           <label className="flex flex-col gap-1">
-            <span className="text-xs text-slate-500 font-semibold">Deadline</span>
+            <span className="text-xs text-slate-500 font-semibold">Target date</span>
             <input type="date" value={form.deadline} onChange={e=>set('deadline',e.target.value)} className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-indigo-500"/>
           </label>
           <label className="flex flex-col gap-1">

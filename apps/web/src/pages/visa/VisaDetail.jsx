@@ -4,6 +4,8 @@ import { supabase } from '../../lib/supabase'
 import { safeDelete } from '../../lib/utils'
 import { PREFERRED_COUNTRIES } from '../../lib/constants'
 import { visaProcess, currentStepIndex } from '../../lib/visaProcesses'
+import VisaExtras from './VisaExtras'
+import { useAuth } from '../../context/AuthContext'
 import EmployerSelect from './EmployerSelect'
 import { X, CheckCircle, Circle, Clock, AlertCircle, Edit2, Save, Trash2 } from 'lucide-react'
 
@@ -50,6 +52,7 @@ export default function VisaDetail({ visa: initialVisa, onClose, onUpdated, view
   const [saving, setSaving] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
+  const { profile } = useAuth()
   const [employerName, setEmployerName] = useState('')
   useEffect(() => {
     if (viewOnly || !visa.employer_id) { setEmployerName(''); return }
@@ -160,7 +163,7 @@ export default function VisaDetail({ visa: initialVisa, onClose, onUpdated, view
             </div>
             <EmployerSelect value={editForm.employer_id} onChange={v => setEditForm(f => ({ ...f, employer_id: v }))} />
             <div>
-              <label htmlFor="edit-deadline" className="text-xs text-slate-500 block mb-1">Deadline</label>
+              <label htmlFor="edit-deadline" className="text-xs text-slate-500 block mb-1">Target date</label>
               <input id="edit-deadline" type="date" value={editForm.deadline} onChange={e => setEditForm(f => ({ ...f, deadline: e.target.value }))}
                 className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-amber-500"/>
             </div>
@@ -186,7 +189,7 @@ export default function VisaDetail({ visa: initialVisa, onClose, onUpdated, view
             ['Outcome', rejected ? visa.rejection_type : null],
             ['Reason', rejected ? visa.rejection_reason : null],
             ['Passport', visa.passports?.passport_no],
-            ['Deadline', visa.deadline ? new Date(visa.deadline).toLocaleDateString() : null],
+            ['Target date', visa.deadline ? new Date(visa.deadline).toLocaleDateString() : null],
             ['Notes', visa.notes],
           ].map(([label, value]) => value ? (
             <div key={label} className="flex justify-between">
@@ -195,6 +198,8 @@ export default function VisaDetail({ visa: initialVisa, onClose, onUpdated, view
             </div>
           ) : null)}
         </div>
+
+        {!viewOnly && <VisaExtras key={visa.id} visa={visa} onSave={update} showPayments={['owner', 'manager'].includes(profile?.role)} />}
 
         {/* Workflow */}
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">

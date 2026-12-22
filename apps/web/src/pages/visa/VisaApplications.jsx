@@ -158,7 +158,7 @@ export default function VisaApplications() {
                         <p className="text-slate-500 text-xs">{a.visa_type} · {a.country}</p>
                         {a.deadline && (
                           <p className={`text-xs mt-0.5 ${getDeadlineClass(a.deadline)}`}>
-                            Due: {new Date(a.deadline).toLocaleDateString()}
+                            Target: {new Date(a.deadline).toLocaleDateString()}
                           </p>
                         )}
                       </div>
