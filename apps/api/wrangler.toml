@@ -19,7 +19,10 @@ AUTO_FILL_GAPS = "on"
 # "consent on record" ticked. Empty = check turned OFF (owner decision, 11 Dec 2026). To turn it back on, delete the
 # line below, or set it to "poland,romania,greece,germany,austria,italy,spain,czech republic,czechia,saudi arabia".
 AUTO_FOLLOW_UP_CONSENT_COUNTRIES = ""
-# AUTO_FOLLOW_UP_DAILY_LIMIT = "20"   # optional, can only lower the 20 per day
+# The new mailbox warms up slowly. Raise both numbers about once a week: 5, 10, 15, 20 (20 is the maximum).
+LEADS_DAILY_EMAIL_LIMIT_PARTNERS = "5"
+AUTO_FOLLOW_UP_DAILY_LIMIT_PARTNERS = "5"
+# AUTO_FOLLOW_UP_DAILY_LIMIT = "20"   # optional, can only lower the 20 per day (partnerships@ mailbox)
 # Follow-ups in languages other than English or Greek are translated by Cloudflare's free translation model
 # (the [ai] binding at the bottom of this file, free up to 10,000 "neurons" a day, no card needed).
 # Optional, better wording but paid: add the secret ANTHROPIC_API_KEY and Claude is used instead.
@@ -31,15 +34,25 @@ AUTO_FOLLOW_UP_CONSENT_COUNTRIES = ""
 # RESEND_API_KEY
 # INTERNAL_SECRET
 # REGISTRATION_SECRET   same value as on the website's contact-form worker
-# Employer leads send through Zoho Mail (partnerships@bhuiyanworkforce.com):
-# Create the refresh token with scopes: ZohoMail.messages.ALL,ZohoMail.accounts.READ
+# Employer leads send through Zoho Mail from two mailboxes:
+#   partnerships@bhuiyanworkforce.com         all of Europe (secrets ZOHO_*)
+#   rezaul@partners.bhuiyanworkforce.com      every other country (secrets ZOHO2_*)
+# Create each refresh token with scopes: ZohoMail.messages.ALL,ZohoMail.accounts.READ,ZohoMail.folders.READ
+# while logged in to the Zoho API console as the user that owns that mailbox.
 # ZOHO_CLIENT_ID
 # ZOHO_CLIENT_SECRET
 # ZOHO_REFRESH_TOKEN
+# ZOHO2_CLIENT_ID
+# ZOHO2_CLIENT_SECRET
+# ZOHO2_REFRESH_TOKEN
 # Plain vars (wrangler secret put also works). All optional:
 # ZOHO_DC                 com | eu | in | com.au | jp | ca | sa  (default com; match your Zoho login domain)
 # ZOHO_ACCOUNT_ID         looked up automatically when missing
-# LEADS_DAILY_EMAIL_LIMIT daily cap across all leads (default 20)
+# ZOHO2_DC                falls back to ZOHO_DC
+# ZOHO2_ACCOUNT_ID        looked up automatically when missing
+# ZOHO2_FROM_ADDRESS      only if the Zoho user that owns the ZOHO2 token has a different address than
+#                         rezaul@partners.bhuiyanworkforce.com (the API refuses a From address the token does not own)
+# LEADS_DAILY_EMAIL_LIMIT daily cap of first emails for the partnerships@ mailbox (default and maximum 20)
 
 # Every 15 minutes: checks the partnerships inbox for replies, refusals and bounced emails, then fills gaps.
 # Every 15 minutes: sends employer emails the owner scheduled that are due.
