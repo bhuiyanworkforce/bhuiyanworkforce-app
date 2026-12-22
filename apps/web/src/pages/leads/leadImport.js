@@ -15,8 +15,8 @@ export const ALIASES = {
   roles_needed:  ['rolesneeded', 'roles', 'vacancies', 'positions'],
   source_url:    ['sourceurl', 'source', 'sourcelink', 'link'],
   notes:         ['notes', 'note', 'remarks', 'whattheopeninglineisbasedon'],
-  draft_subject: ['subjectgreek', 'subject', 'emailsubject', 'draftsubject'],
-  draft_body:    ['emailgreek', 'emailbody', 'draftbody', 'body', 'message'],
+  draft_subject: ['subjectgreek', 'subject', 'emailsubject', 'draftsubject', 'subjectarabic', 'saveddraftsubject', 'scheduledsubject'],
+  draft_body:    ['emailgreek', 'emailbody', 'draftbody', 'body', 'message', 'emailarabic', 'emailtext', 'saveddrafttext', 'scheduledemailtext'],
 }
 
 export const KNOWN_KEYS = new Set(Object.values(ALIASES).flat())
@@ -36,9 +36,14 @@ export function mapRow(raw) {
   }
   const out = {}
   for (const [field, names] of Object.entries(ALIASES)) {
-    const hit = names.find(n => byHeader[n] !== undefined && String(byHeader[n]).trim() !== '')
+    const hits = names.filter(n => byHeader[n] !== undefined && String(byHeader[n]).trim() !== '')
+    // An exported file has both a saved and a scheduled text. If only one was rewritten in Arabic, take that one.
+    const arabic = field.startsWith('draft_') ? hits.find(n => /[\u0600-\u06FF]/.test(String(byHeader[n]))) : undefined
+    const hit = arabic ?? hits[0]
     out[field] = hit ? clean(byHeader[hit]) : null
   }
+  // Kept apart from ALIASES: it is used for matching only and is never inserted.
+  out.lead_id = clean(byHeader.leadid)
   // A cell can hold several numbers ("+30 123; +30 456"). Keep the first one.
   if (out.contact_phone) out.contact_phone = clean(out.contact_phone.split(/[;,/]/)[0])
   return out
@@ -50,7 +55,7 @@ export function mapRow(raw) {
  * 'cc' means the row is a second address at a company already in this file: it becomes the CC of that
  * company's lead (one CC per lead), so it is not added as a lead of its own.
  */
-export function classifyRows(rows, { existing, defaultCountry, defaultSource }) {
+export function classifyRows(rows, { existing, existingIds = new Set(), defaultCountry, defaultSource }) {
   const firstOf = new Map()   // company key -> the 'new' entry
   return rows.map(r => {
     if (!r.company_name) return { r, status: 'skip', reason: 'no company name' }
@@ -58,7 +63,7 @@ export function classifyRows(rows, { existing, defaultCountry, defaultSource }) 
     const key = keyOf(r.company_name, country)
     // Duplicates are checked first, so a company you already added is reported as a
     // duplicate even when this file gives it no source.
-    if (existing.has(key)) return { r, status: 'dup', reason: 'already in leads or employers' }
+    if (existing.has(key) || existingIds.has(r.lead_id)) return { r, status: 'dup', reason: 'already in leads or employers' }
     if (firstOf.has(key)) {
       const first = firstOf.get(key)
       const extra = String(r.contact_email ?? '').trim()
@@ -75,4 +80,35 @@ export function classifyRows(rows, { existing, defaultCountry, defaultSource }) 
     firstOf.set(key, entry)
     return entry
   })
+}
+
+const CLOSED = ['replied', 'negotiating', 'won', 'lost']
+
+/**
+ * Which saved emails a file would replace. Rows match a lead by Lead ID, otherwise by company and country.
+ * Leads already emailed or closed are left alone.
+ */
+export function planReplacements(rows, leads, defaultCountry) {
+  const byId = new Map(leads.map(l => [l.id, l]))
+  const byKey = new Map(leads.map(l => [keyOf(l.company_name, l.country), l]))
+  const seen = new Set()
+  const updates = []
+  let contacted = 0
+  let invalid = 0
+  let unmatched = 0
+  for (const r of rows) {
+    if (!r.draft_subject && !r.draft_body) continue
+    const lead = byId.get(r.lead_id) || (r.company_name && byKey.get(keyOf(r.company_name, r.country || clean(defaultCountry))))
+    if (!lead) { unmatched += 1; continue }
+    if (seen.has(lead.id)) continue
+    seen.add(lead.id)
+    const subject = r.draft_subject
+    const body = r.draft_body
+    if (!subject || !body || subject.length > 150 || body.length > 5000 || /[\r\n]/.test(subject)) { invalid += 1; continue }
+    const same = (s, b) => s === subject && b === body
+    if (same(lead.draft_subject, lead.draft_body) && (!lead.scheduled_send_at || same(lead.scheduled_subject, lead.scheduled_body))) continue
+    if (lead.first_contacted_at || CLOSED.includes(lead.stage)) { contacted += 1; continue }
+    updates.push({ id: lead.id, subject, body, scheduled: Boolean(lead.scheduled_send_at) })
+  }
+  return { updates, contacted, invalid, unmatched }
 }
