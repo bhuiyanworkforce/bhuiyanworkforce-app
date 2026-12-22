@@ -12,13 +12,22 @@ const VISA_TYPES = ['Work Permit','Visit Visa','Student Visa','Business Visa','T
 export default function AddVisaModal({ onClose, onSaved }) {
   const [form, setForm] = useState({ candidate_id:'', passport_id:'', visa_type:'Work Permit', country:'', deadline:'', notes:'', employer_id:'' })
   const [candidates, setCandidates] = useState([])
+  const [search, setSearch] = useState('')
   const [passports, setPassports] = useState([])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const set = (k,v) => setForm(p=>({...p,[k]:v}))
 
   useEffect(() => {
-    supabase.from('candidates').select('id,full_name').is('archived_at', null).order('full_name').then(({data})=>setCandidates(data||[]))
+    // Candidates with a live application are left out; refused or withdrawn ones come back.
+    Promise.all([
+      supabase.from('candidates').select('id,full_name').is('archived_at', null).order('full_name'),
+      supabase.from('visa_applications').select('candidate_id').neq('status', 'rejected'),
+    ]).then(([c, v]) => {
+      if (c.error || v.error) { setError('Could not load candidates.'); return }
+      const applied = new Set(v.data.map(row => row.candidate_id))
+      setCandidates(c.data.filter(row => !applied.has(row.id)))
+    })
   }, [])
 
   useEffect(() => {
@@ -36,6 +45,8 @@ export default function AddVisaModal({ onClose, onSaved }) {
   // — no audit trail of who created it, and (once assistant permissions
   // are scoped to "your own records") it would have made every visa
   // application an assistant created immediately un-editable by them.
+  const matches = candidates.filter(c => (c.full_name || '').toLowerCase().includes(search.trim().toLowerCase()))
+
   async function handleSave() {
     if (!form.candidate_id || !form.country) { setError('Candidate and country required'); return }
     setSaving(true)
@@ -73,10 +84,19 @@ export default function AddVisaModal({ onClose, onSaved }) {
           {error && <p className="text-red-400 text-sm bg-red-500/10 px-4 py-2 rounded-xl">{error}</p>}
           <label className="flex flex-col gap-1">
             <span className="text-xs text-slate-500 font-semibold">Candidate *</span>
-            <select value={form.candidate_id} onChange={e=>set('candidate_id',e.target.value)} className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-indigo-500">
-              <option value="">— Select Candidate —</option>
-              {candidates.map(c=><option key={c.id} value={c.id}>{c.full_name}</option>)}
-            </select>
+            <input type="search" value={search} placeholder="Search by name"
+              onChange={e=>{ setSearch(e.target.value); set('candidate_id','') }}
+              className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-indigo-500" />
+            {!form.candidate_id && (
+              <div className="max-h-48 overflow-y-auto bg-slate-900 border border-slate-800 rounded-xl">
+                {matches.map(c=>(
+                  <button type="button" key={c.id} onClick={e=>{ e.preventDefault(); set('candidate_id',c.id); setSearch(c.full_name) }}
+                    className="block w-full text-left px-3 py-2.5 text-sm text-slate-100 border-b border-slate-800">{c.full_name}</button>
+                ))}
+                {matches.length===0 && <p className="px-3 py-2.5 text-sm text-slate-500">No candidates found</p>}
+              </div>
+            )}
+            {form.candidate_id && <span className="text-xs text-emerald-400">Selected</span>}
           </label>
           {passports.length > 0 && (
             <label className="flex flex-col gap-1">
