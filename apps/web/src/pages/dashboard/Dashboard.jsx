@@ -10,6 +10,8 @@ import {
 import { PASSPORT_WORKFLOW_STAGES as WORKFLOW_STAGES } from '../../lib/constants'
 import { safeFloat } from '../../lib/utils'
 import { DashboardSkeleton } from '../../components/Skeleton'
+import VisaAlertsCard from '../../components/VisaAlertsCard'
+import DueAlertsCard from '../../components/DueAlertsCard'
 import LeadsDueCard from '../../components/LeadsDueCard'
 
 function settled(result, fallback) {
@@ -193,6 +195,9 @@ export default function Dashboard() {
 
       {/* Employer leads — owner only (the table is also owner-only under RLS) */}
       {profile?.role === 'owner' && <LeadsDueCard />}
+
+      {!isAgent && <VisaAlertsCard />}
+      {!isAgent && <DueAlertsCard />}
 
       {/* Stat cards */}
       <div className="grid grid-cols-2 gap-3">
