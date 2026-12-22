@@ -1,7 +1,9 @@
 import { Hono } from 'hono'
 import { createClient } from '@supabase/supabase-js'
 import { escHtml, isValidEmail } from '../lib/emailUtils.js'
-import { planSlots, describeLocal, describeDhaka, dhakaDateKey, dhakaDayStartMs, isValidSlot, timeZoneForCountry, localParts, sendDaysFor, isArabCountry, MAX_PER_INSTANT } from '../lib/sendSlots.js'
+import { planSlots, describeLocal, describeDhaka, dhakaDateKey, dhakaDayStartMs, isValidSlot, timeZoneForCountry, localParts, isWorkingDay, buildBlocked, mailboxForCountry, canonicalCountry, knownCountryNames, MAX_PER_INSTANT } from '../lib/sendSlots.js'
+import { MAILBOX_KEYS, PRIMARY, PARTNERS, MAILBOXES, mailboxAddress, dailyCaps, autoDailyCaps, applyMailboxSignature } from '../lib/mailboxes.js'
+import { ISLAMIC_GROUP, ISLAMIC_COUNTRIES } from '../lib/holidays.js'
 import { buildFollowUp } from '../lib/followUpDraft.js'
 import { fetchAll } from '../lib/fetchAll.js'
 import { looksLikeAutoReply } from '../lib/autoReply.js'
@@ -17,15 +19,14 @@ import { looksLikeRefusal, normalizeForMatch, optOutFooter, ALL_FOOTERS } from '
 
 const app = new Hono()
 
-const MAX_EMAILS_PER_DAY  = 20   // across all leads, per Dhaka calendar day; LEADS_DAILY_EMAIL_LIMIT can only lower it
-const MAX_AUTO_FOLLOW_UPS_PER_DAY = 20   // automatic follow-ups have their own daily budget, counted separately
+// Daily limits are per mailbox (see lib/mailboxes.js: dailyCaps and autoDailyCaps). Automatic follow-ups have
+// their own daily budget, counted separately from first emails.
 const AUTO_SUMMARY_PREFIX = 'Auto follow-up sent:'
 // One first email and ONE follow-up, then nothing more to that address, ever (any lead, manual or automatic).
 const MAX_EMAILS_PER_ADDRESS = 2
 const SUBJECT_MAX = 150
 const BODY_MAX    = 5000
 const FOLLOW_UP_DAYS = 7
-const SENDER_ADDRESS = 'partnerships@bhuiyanworkforce.com'
 const MAX_SCHEDULE_DAYS = 60        // how far ahead an email can be scheduled
 const MAX_SCHEDULED_PER_RUN = 2     // per run, keeps each run inside the Worker's call limit
 const STALE_SCHEDULE_HOURS = 24     // never send a scheduled email that is this late
@@ -84,71 +85,97 @@ function textToHtml(text) {
 }
 
 // ── Zoho Mail sender ──────────────────────────────────────────────────────────
-// Sends through the Zoho Mail REST API as partnerships@bhuiyanworkforce.com, so
-// every email lands in that mailbox's Sent folder and replies come back to the
-// same inbox. Needs these Worker secrets/vars (see wrangler.toml):
-//   ZOHO_CLIENT_ID, ZOHO_CLIENT_SECRET, ZOHO_REFRESH_TOKEN, ZOHO_DC (default "com"),
-//   ZOHO_ACCOUNT_ID (optional, looked up automatically when missing)
+// Sends through the Zoho Mail REST API. There are two mailboxes (lib/mailboxes.js), each with its own Zoho
+// login, so every email lands in the Sent folder of the mailbox it went out from and replies come back to it:
+//   primary   ZOHO_CLIENT_ID, ZOHO_CLIENT_SECRET, ZOHO_REFRESH_TOKEN, ZOHO_DC (default "com"), ZOHO_ACCOUNT_ID (optional)
+//   partners  ZOHO2_CLIENT_ID, ZOHO2_CLIENT_SECRET, ZOHO2_REFRESH_TOKEN, ZOHO2_DC (falls back to ZOHO_DC),
+//             ZOHO2_ACCOUNT_ID (optional), ZOHO2_FROM_ADDRESS (optional, see wrangler.toml)
 const ZOHO_DCS = ['com', 'eu', 'in', 'com.au', 'jp', 'ca', 'sa', 'com.cn']
 
-let zohoToken = { value: null, exp: 0 }
-let zohoAccountId = null
+const zohoTokens = {}       // mailbox key -> { value, exp }
+const zohoAccountIds = {}   // mailbox key -> account id
 
-function zohoHosts(env) {
-  const dc = ZOHO_DCS.includes(env.ZOHO_DC) ? env.ZOHO_DC : 'com'
+function zohoCreds(env, mb) {
+  const p = (MAILBOXES[mb] ?? MAILBOXES[PRIMARY]).envPrefix
+  return {
+    clientId: env[`${p}_CLIENT_ID`],
+    clientSecret: env[`${p}_CLIENT_SECRET`],
+    refreshToken: env[`${p}_REFRESH_TOKEN`],
+    dc: env[`${p}_DC`] || (mb === PARTNERS ? env.ZOHO_DC : undefined),
+    accountId: env[`${p}_ACCOUNT_ID`],
+  }
+}
+
+function zohoHosts(env, mb) {
+  const { dc: wanted } = zohoCreds(env, mb)
+  const dc = ZOHO_DCS.includes(wanted) ? wanted : 'com'
   return { accounts: `https://accounts.zoho.${dc}`, mail: `https://mail.zoho.${dc}` }
 }
 
-function zohoConfigured(env) {
-  return !!(env.ZOHO_CLIENT_ID && env.ZOHO_CLIENT_SECRET && env.ZOHO_REFRESH_TOKEN)
+function mailboxConfigured(env, mb) {
+  const c = zohoCreds(env, mb)
+  return !!(c.clientId && c.clientSecret && c.refreshToken)
 }
 
-async function getZohoToken(env, force = false) {
-  if (!force && zohoToken.value && Date.now() < zohoToken.exp) return zohoToken.value
-  const res = await fetch(`${zohoHosts(env).accounts}/oauth/v2/token`, {
+function configuredMailboxes(env) {
+  return MAILBOX_KEYS.filter(mb => mailboxConfigured(env, mb))
+}
+
+function zohoConfigured(env) {
+  return configuredMailboxes(env).length > 0
+}
+
+async function getZohoToken(env, mb, force = false) {
+  const cached = zohoTokens[mb]
+  if (!force && cached?.value && Date.now() < cached.exp) return cached.value
+  const c = zohoCreds(env, mb)
+  const res = await fetch(`${zohoHosts(env, mb).accounts}/oauth/v2/token`, {
     method: 'POST',
     body: new URLSearchParams({
-      refresh_token: env.ZOHO_REFRESH_TOKEN,
-      client_id: env.ZOHO_CLIENT_ID,
-      client_secret: env.ZOHO_CLIENT_SECRET,
+      refresh_token: c.refreshToken,
+      client_id: c.clientId,
+      client_secret: c.clientSecret,
       grant_type: 'refresh_token',
     }),
   })
   let data = {}
   try { data = await res.json() } catch { /* empty body */ }
   if (!res.ok || !data.access_token) {
-    throw new Error(`Zoho sign-in failed${data?.error ? `: ${data.error}` : ''}`)
+    throw new Error(`Zoho sign-in failed for ${mailboxAddress(env, mb)}${data?.error ? `: ${data.error}` : ''}`)
   }
-  zohoToken = {
+  zohoTokens[mb] = {
     value: data.access_token,
     exp: Date.now() + ((Number(data.expires_in) || 3600) - 120) * 1000,
   }
-  return zohoToken.value
+  return zohoTokens[mb].value
 }
 
-async function getZohoAccountId(env, token) {
-  if (env.ZOHO_ACCOUNT_ID) return String(env.ZOHO_ACCOUNT_ID)
-  if (zohoAccountId) return zohoAccountId
-  const res = await fetch(`${zohoHosts(env).mail}/api/accounts`, {
+async function getZohoAccountId(env, mb, token) {
+  const fixed = zohoCreds(env, mb).accountId
+  if (fixed) return String(fixed)
+  if (zohoAccountIds[mb]) return zohoAccountIds[mb]
+  const res = await fetch(`${zohoHosts(env, mb).mail}/api/accounts`, {
     headers: { Authorization: `Zoho-oauthtoken ${token}`, Accept: 'application/json' },
   })
   let data = {}
   try { data = await res.json() } catch { /* empty body */ }
   const list = Array.isArray(data?.data) ? data.data : []
   // Prefer the account that owns the sender address, else the first one.
-  const match = list.find(a => JSON.stringify(a).toLowerCase().includes(SENDER_ADDRESS)) ?? list[0]
+  const sender = mailboxAddress(env, mb).toLowerCase()
+  const match = list.find(a => JSON.stringify(a).toLowerCase().includes(sender)) ?? list[0]
   if (!res.ok || !match?.accountId) {
-    throw new Error('Could not find the Zoho Mail account. Set ZOHO_ACCOUNT_ID, or check the ZohoMail.accounts.READ scope.')
+    const idName = `${MAILBOXES[mb].envPrefix}_ACCOUNT_ID`
+    throw new Error(`Could not find the Zoho Mail account for ${sender}. Set ${idName}, or check the ZohoMail.accounts.READ scope.`)
   }
-  zohoAccountId = String(match.accountId)
-  return zohoAccountId
+  zohoAccountIds[mb] = String(match.accountId)
+  return zohoAccountIds[mb]
 }
 
-async function sendViaZoho(env, { to, cc = null, subject, html }) {
+async function sendViaZoho(env, mb, { to, cc = null, subject, html }) {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const token = await getZohoToken(env, attempt > 0)
-    const accountId = await getZohoAccountId(env, token)
-    const res = await fetch(`${zohoHosts(env).mail}/api/accounts/${accountId}/messages`, {
+    const token = await getZohoToken(env, mb, attempt > 0)
+    const accountId = await getZohoAccountId(env, mb, token)
+    const res = await fetch(`${zohoHosts(env, mb).mail}/api/accounts/${accountId}/messages`, {
       method: 'POST',
       headers: {
         Authorization: `Zoho-oauthtoken ${token}`,
@@ -156,7 +183,7 @@ async function sendViaZoho(env, { to, cc = null, subject, html }) {
         Accept: 'application/json',
       },
       body: JSON.stringify({
-        fromAddress: SENDER_ADDRESS,
+        fromAddress: mailboxAddress(env, mb),
         toAddress: to,
         ...(cc ? { ccAddress: cc } : {}),
         subject,
@@ -176,23 +203,43 @@ async function sendViaZoho(env, { to, cc = null, subject, html }) {
   throw new Error('Zoho rejected the sign-in token')
 }
 
-async function zohoGetJson(env, pathAndQuery) {
+async function zohoGetJson(env, mb, pathAndQuery) {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const token = await getZohoToken(env, attempt > 0)
-    const accountId = await getZohoAccountId(env, token)
-    const res = await fetch(`${zohoHosts(env).mail}/api/accounts/${accountId}${pathAndQuery}`, {
+    const token = await getZohoToken(env, mb, attempt > 0)
+    const accountId = await getZohoAccountId(env, mb, token)
+    const res = await fetch(`${zohoHosts(env, mb).mail}/api/accounts/${accountId}${pathAndQuery}`, {
       headers: { Authorization: `Zoho-oauthtoken ${token}`, Accept: 'application/json' },
     })
     if (res.status === 401 && attempt === 0) continue
     let data = {}
     try { data = await res.json() } catch { /* empty body */ }
     if (res.status === 401 || res.status === 403) {
-      throw new Error('Zoho refused to read the mailbox. Create a new refresh token that includes the ZohoMail.messages.READ scope.')
+      throw new Error(`Zoho refused to read the mailbox ${mailboxAddress(env, mb)}. Create a new refresh token that includes the ZohoMail.messages.READ scope.`)
     }
     if (!res.ok) throw new Error(data?.status?.description || `Zoho request failed (${res.status})`)
     return data
   }
   throw new Error('Zoho rejected the sign-in token')
+}
+
+// Which mailbox sends to this lead: the one its first email went out from, else primary when it was
+// contacted before mailboxes existed, else the one for its country (Europe: primary, rest of the world: partners).
+function leadMailbox(lead) {
+  if (MAILBOX_KEYS.includes(lead.sender_mailbox)) return lead.sender_mailbox
+  if (lead.first_contacted_at) return PRIMARY
+  return mailboxForCountry(lead.country)
+}
+
+// Owner-added holiday dates (table country_holidays) plus the built-in ones. If the table cannot be read the
+// built-in dates still apply.
+async function loadBlocked(supabase) {
+  let rows = []
+  try {
+    const { data, error } = await supabase.from('country_holidays').select('country, holiday_date').limit(2000)
+    if (error) console.error('[leads] holiday list failed, using built-in holidays only:', error.message)
+    else rows = data ?? []
+  } catch (e) { console.error('[leads] holiday list failed:', e?.message ?? e) }
+  return buildBlocked(rows)
 }
 
 // ── Reply detection helpers ───────────────────────────────────────────────────
@@ -228,7 +275,7 @@ export async function runInboxCheck(env) {
   try {
     leads = await fetchAll((from, to) => supabase
       .from('employer_leads')
-      .select('id, contact_email, cc_email, stage, first_contacted_at, do_not_contact, email_bounced')
+      .select('id, contact_email, cc_email, stage, first_contacted_at, do_not_contact, email_bounced, sender_mailbox')
       .not('first_contacted_at', 'is', null)
       .not('contact_email', 'is', null)
       .order('id').range(from, to))
@@ -262,36 +309,46 @@ export async function runInboxCheck(env) {
   // Pull recent mail from the Inbox, read or unread, newest first.
   // The old "newMails" search only returns unread mail, so a reply opened on the phone before the
   // check ran was never logged. Falls back to that search if the folder list cannot be read.
+  // Both mailboxes are read (a reply goes to the mailbox the email was sent from). One failing mailbox does not
+  // stop the other. With two mailboxes the page limit is lower, to stay inside the Worker's call limit.
   const messages = []
-  try {
-    let inboxId = null
+  const boxes = configuredMailboxes(env)
+  const maxPages = boxes.length > 1 ? 3 : 5
+  let boxesRead = 0
+  let lastErr = null
+  for (const mb of boxes) {
     try {
-      const folders = await zohoGetJson(env, '/folders')
-      const list = Array.isArray(folders?.data) ? folders.data : []
-      const inbox = list.find(f => String(f.folderType ?? '').toLowerCase() === 'inbox')
-        ?? list.find(f => String(f.folderName ?? '').toLowerCase() === 'inbox')
-      inboxId = inbox?.folderId ?? null
-    } catch (err) {
-      console.error('[leads] folder list failed, using unread search:', err?.message ?? err)
-    }
+      let inboxId = null
+      try {
+        const folders = await zohoGetJson(env, mb, '/folders')
+        const list = Array.isArray(folders?.data) ? folders.data : []
+        const inbox = list.find(f => String(f.folderType ?? '').toLowerCase() === 'inbox')
+          ?? list.find(f => String(f.folderName ?? '').toLowerCase() === 'inbox')
+        inboxId = inbox?.folderId ?? null
+      } catch (err) {
+        console.error(`[leads] folder list failed (${mb}), using unread search:`, err?.message ?? err)
+      }
 
-    for (let page = 0; page < 5; page++) {
-      const size = inboxId ? 200 : 100
-      const start = 1 + page * size
-      const path = inboxId
-        ? `/messages/view?folderId=${encodeURIComponent(inboxId)}&status=all&sortBy=date&sortorder=false&start=${start}&limit=200`
-        : `/messages/search?searchKey=newMails&receivedTime=${since}&start=${start}&limit=100`
-      const data = await zohoGetJson(env, path)
-      const batch = Array.isArray(data?.data) ? data.data : []
-      messages.push(...batch)
-      if (batch.length < size) break
-      const times = batch.map(x => Number(x.receivedTime ?? x.receivedtime)).filter(Number.isFinite)
-      if (inboxId && times.length && Math.min(...times) < since) break   // newest first, older pages are out of range
+      for (let page = 0; page < maxPages; page++) {
+        const size = inboxId ? 200 : 100
+        const start = 1 + page * size
+        const path = inboxId
+          ? `/messages/view?folderId=${encodeURIComponent(inboxId)}&status=all&sortBy=date&sortorder=false&start=${start}&limit=200`
+          : `/messages/search?searchKey=newMails&receivedTime=${since}&start=${start}&limit=100`
+        const data = await zohoGetJson(env, mb, path)
+        const batch = Array.isArray(data?.data) ? data.data : []
+        messages.push(...batch)
+        if (batch.length < size) break
+        const times = batch.map(x => Number(x.receivedTime ?? x.receivedtime)).filter(Number.isFinite)
+        if (inboxId && times.length && Math.min(...times) < since) break   // newest first, older pages are out of range
+      }
+      boxesRead += 1
+    } catch (err) {
+      lastErr = err
+      console.error(`[leads] inbox read failed (${mb}):`, err?.message ?? err)
     }
-  } catch (err) {
-    console.error('[leads] inbox read failed:', err?.message ?? err)
-    return { error: err?.message ?? 'Could not read the mailbox', status: 502 }
   }
+  if (!boxesRead) return { error: lastErr?.message ?? 'Could not read the mailbox', status: 502 }
 
   // Skip messages already logged. The Zoho message id is kept in brackets at the end of the summary.
   const leadIds = leads.map(l => l.id)
@@ -398,7 +455,7 @@ export async function runInboxCheck(env) {
     }
   }
 
-  if (freshBounces.length) out.replaced = await replaceBounced(supabase, freshBounces)
+  if (freshBounces.length) out.replaced = await replaceBounced(env, supabase, freshBounces)
 
   return out
 }
@@ -423,7 +480,7 @@ function validateEmailInput(subject, text) {
   return null
 }
 
-const LEAD_COLUMNS = 'id, company_name, country, contact_email, cc_email, stage, vetting_status, registry_checked, auto_vetted, address_type, do_not_contact, first_contacted_at, email_bounced'
+const LEAD_COLUMNS = 'id, company_name, country, contact_email, cc_email, stage, vetting_status, registry_checked, auto_vetted, address_type, do_not_contact, first_contacted_at, email_bounced, sender_mailbox'
 
 function leadBlocker(lead) {
   if (lead.do_not_contact)              return { status: 409, error: 'This lead is marked do not contact' }
@@ -433,10 +490,6 @@ function leadBlocker(lead) {
   if (lead.address_type !== 'commercial') return { status: 409, error: 'Address type must be commercial before emailing' }
   if (!lead.contact_email || !isValidEmail(lead.contact_email)) return { status: 400, error: 'This lead has no valid contact email' }
   return null
-}
-
-function autoDailyCap(env) {
-  return Math.min(Number(env.AUTO_FOLLOW_UP_DAILY_LIMIT) || MAX_AUTO_FOLLOW_UPS_PER_DAY, MAX_AUTO_FOLLOW_UPS_PER_DAY)
 }
 
 // ── CC address helpers ────────────────────────────────────────────────────────
@@ -488,6 +541,12 @@ async function sendLeadEmail(env, supabase, leadId, subject, text, actorId, opts
   const blocker = leadBlocker(lead)
   if (blocker) return blocker
 
+  // Which mailbox sends this email, and its own daily count and limit.
+  const mb = leadMailbox(lead)
+  if (!mailboxConfigured(env, mb)) {
+    return { status: 500, error: `The ${MAILBOXES[mb].label} mailbox is not set up on the server yet` }
+  }
+
   // Caps. Both are counted from the activity log so they survive restarts.
   const since = new Date(dhakaDayStartMs(Date.now())).toISOString()   // start of today in Dhaka
   const addr = String(lead.contact_email ?? '').trim()
@@ -497,7 +556,7 @@ async function sendLeadEmail(env, supabase, leadId, subject, text, actorId, opts
     (() => {
       const q = supabase.from('employer_lead_activities')
         .select('id', { count: 'exact', head: true })
-        .eq('kind', 'email_sent').gte('created_at', since)
+        .eq('kind', 'email_sent').eq('mailbox', mb).gte('created_at', since)
       return opts.auto ? q.like('summary', `${AUTO_SUMMARY_PREFIX}%`) : q.not('summary', 'like', `${AUTO_SUMMARY_PREFIX}%`)
     })(),
     // Every lead record that uses this same address (as To or as CC), so a duplicate lead cannot be a way around the cap.
@@ -509,13 +568,11 @@ async function sendLeadEmail(env, supabase, leadId, subject, text, actorId, opts
     console.error('[leads] send-limit check failed:', dayErr?.message ?? 'address lookup failed')
     return { status: 500, error: `Could not check send limits (${dayErr?.message ?? 'address lookup failed: ' + (lastLookupError ?? 'no detail')})`, transient: true }
   }
-  const dailyLimit = opts.auto
-    ? autoDailyCap(env)
-    : Math.min(Number(env.LEADS_DAILY_EMAIL_LIMIT) || MAX_EMAILS_PER_DAY, MAX_EMAILS_PER_DAY)
+  const dailyLimit = (opts.auto ? autoDailyCaps(env) : dailyCaps(env))[mb]
   // A bounced email did not use up its place: allow one more for each, up to a small maximum.
-  const extra = opts.auto ? 0 : await bouncedToday(supabase)
+  const extra = opts.auto ? 0 : await bouncedToday(supabase, mb)
   if ((sentToday ?? 0) >= dailyLimit + extra) {
-    return { status: 429, error: `Daily limit of ${dailyLimit} ${opts.auto ? 'automatic follow-ups' : 'emails'} reached. Try again tomorrow.`, dailyLimitHit: true }
+    return { status: 429, error: `Daily limit of ${dailyLimit} ${opts.auto ? 'automatic follow-ups' : 'emails'} reached for ${mailboxAddress(env, mb)}. Try again tomorrow.`, dailyLimitHit: true, mailbox: mb }
   }
   const sentToAddress = await emailsSentToLeads(supabase, [...sameAddress, lead.id])
   if (sentToAddress === null) return { status: 500, error: 'Could not check send limits (sent-count lookup failed)', transient: true }
@@ -534,11 +591,12 @@ async function sendLeadEmail(env, supabase, leadId, subject, text, actorId, opts
     if (sentToCc >= MAX_EMAILS_PER_ADDRESS) { ccSkipped = `${cc} already received ${MAX_EMAILS_PER_ADDRESS} emails`; cc = null }
   }
 
-  const fullText = `${text}\n\n${optOutFooter(lead.country, text)}`
+  // The saved drafts end with the partnerships@ address. When another mailbox sends, the signature shows that one.
+  const fullText = applyMailboxSignature(`${text}\n\n${optOutFooter(lead.country, text)}`, mailboxAddress(env, mb))
 
   let sent
   try {
-    sent = await sendViaZoho(env, { to: lead.contact_email, cc, subject, html: textToHtml(fullText) })
+    sent = await sendViaZoho(env, mb, { to: lead.contact_email, cc, subject, html: textToHtml(fullText) })
   } catch (err) {
     console.error('[leads] Zoho send failed:', err?.message ?? err)
     return { status: 502, error: err?.message ?? 'Email provider rejected the message' }
@@ -551,11 +609,12 @@ async function sendLeadEmail(env, supabase, leadId, subject, text, actorId, opts
   const setFollowUp = !['won', 'lost'].includes(lead.stage) && !sequenceDone
 
   const { error: actErr } = await supabase.from('employer_lead_activities').insert({
-    lead_id: lead.id, kind: 'email_sent', summary: `${opts.auto ? AUTO_SUMMARY_PREFIX : 'Email sent:'} ${subject}${cc ? ` (CC ${cc})` : ''}`, body: text, created_by: actorId,
+    lead_id: lead.id, kind: 'email_sent', summary: `${opts.auto ? AUTO_SUMMARY_PREFIX : 'Email sent:'} ${subject}${cc ? ` (CC ${cc})` : ''}`, body: text, created_by: actorId, mailbox: mb,
   })
   const { error: updErr } = await supabase.from('employer_leads').update({
     last_contacted_at: now,
     first_contacted_at: lead.first_contacted_at ?? now,
+    ...(lead.first_contacted_at ? {} : { sender_mailbox: mb }),
     ...(advance ? { stage: 'contacted' } : {}),
     ...(setFollowUp ? { next_follow_up: followUp } : {}),
     ...(sequenceDone ? { next_follow_up: null } : {}),
@@ -714,40 +773,37 @@ async function pausedCountries(supabase) {
 const QUEUE_MAX_LEADS = 5000   // safety ceiling only; leads are read in pages of 1000, so nothing is cut at 1000
 const QUEUE_APPLY_CHUNK = 12
 
-function dailyCap(env) {
-  return Math.min(Number(env.LEADS_DAILY_EMAIL_LIMIT) || MAX_EMAILS_PER_DAY, MAX_EMAILS_PER_DAY)
-}
-
-// Emails sent so far today (Dhaka) plus every email already scheduled. Pass `paused` to leave out
+// Emails sent so far today (Dhaka) plus every email already scheduled, as { t, mb }. Pass `paused` to leave out
 // the ones scheduled for paused countries: they will not go out, so they do not use up a place.
 async function takenInstants(supabase, paused = null) {
   const dayStartIso = new Date(dhakaDayStartMs(Date.now())).toISOString()
   let sentRes, schedRes
   try {
-    sentRes = { data: await fetchAll((from, to) => supabase.from('employer_lead_activities').select('created_at').eq('kind', 'email_sent').not('summary', 'like', `${AUTO_SUMMARY_PREFIX}%`).gte('created_at', dayStartIso).order('id').range(from, to)) }
+    sentRes = { data: await fetchAll((from, to) => supabase.from('employer_lead_activities').select('created_at, mailbox').eq('kind', 'email_sent').not('summary', 'like', `${AUTO_SUMMARY_PREFIX}%`).gte('created_at', dayStartIso).order('id').range(from, to)) }
     schedRes = { data: await fetchAll((from, to) => supabase.from('employer_leads').select('scheduled_send_at, country').not('scheduled_send_at', 'is', null).order('id').range(from, to)) }
   } catch { return null }
   return [
-    ...(sentRes.data ?? []).map(r => Date.parse(r.created_at)),
-    ...(schedRes.data ?? []).filter(r => !paused || !paused.has(countryKey(r.country))).map(r => Date.parse(r.scheduled_send_at)),
-  ].filter(Number.isFinite)
+    ...(sentRes.data ?? []).map(r => ({ t: Date.parse(r.created_at), mb: MAILBOX_KEYS.includes(r.mailbox) ? r.mailbox : PRIMARY })),
+    ...(schedRes.data ?? []).filter(r => !paused || !paused.has(countryKey(r.country))).map(r => ({ t: Date.parse(r.scheduled_send_at), mb: mailboxForCountry(r.country) })),
+  ].filter(x => Number.isFinite(x.t))
 }
 
-// True when the Dhaka day that contains `ms` holds more than `perDay` emails (scheduled plus already sent).
+// True when the Dhaka day that contains `ms` holds more than `cap` emails of this mailbox (scheduled plus already sent).
 // A failed count is treated as fine, so a database hiccup never blocks scheduling.
-async function dayIsOverLimit(supabase, ms, perDay) {
+async function dayIsOverLimit(supabase, ms, cap, mb) {
   const start = dhakaDayStartMs(ms)
   const startIso = new Date(start).toISOString()
   const endIso = new Date(start + DAY_MS).toISOString()
   const [sched, sent] = await Promise.all([
-    supabase.from('employer_leads').select('id', { count: 'exact', head: true })
-      .gte('scheduled_send_at', startIso).lt('scheduled_send_at', endIso),
+    supabase.from('employer_leads').select('country')
+      .gte('scheduled_send_at', startIso).lt('scheduled_send_at', endIso).limit(1000),
     supabase.from('employer_lead_activities').select('id', { count: 'exact', head: true })
-      .eq('kind', 'email_sent').not('summary', 'like', `${AUTO_SUMMARY_PREFIX}%`)
+      .eq('kind', 'email_sent').eq('mailbox', mb).not('summary', 'like', `${AUTO_SUMMARY_PREFIX}%`)
       .gte('created_at', startIso).lt('created_at', endIso),
   ])
   if (sched.error || sent.error) return false
-  return (sched.count ?? 0) + (sent.count ?? 0) > perDay
+  const scheduled = (sched.data ?? []).filter(r => mailboxForCountry(r.country) === mb).length
+  return scheduled + (sent.count ?? 0) > cap
 }
 
 function eligibleLeads(leads) {
@@ -762,6 +818,8 @@ function eligibleLeads(leads) {
   }
   return { eligible, skipped }
 }
+
+const DAY_MS = 24 * 60 * 60 * 1000
 
 function baseLeadQuery(supabase) {
   return supabase.from('employer_leads')
@@ -780,8 +838,8 @@ app.post('/queue-emails', async (c) => {
   let body = {}
   try { body = await c.req.json() } catch { /* empty body is fine */ }
   const supabase = getSupabase(c.env)
-  const perDay = dailyCap(c.env)
-  const taken = await takenInstants(supabase)
+  const caps = dailyCaps(c.env)
+  const [taken, blocked] = await Promise.all([takenInstants(supabase), loadBlocked(supabase)])
   if (!taken) return c.json({ error: 'Could not read current sends' }, 500)
 
   // ── Preview ────────────────────────────────────────────────────────────────
@@ -803,14 +861,15 @@ app.post('/queue-emails', async (c) => {
     for (const lead of eligibleAll) {
       const p = paused.get(countryKey(lead.country))
       if (p) skipped.push({ id: lead.id, company_name: lead.company_name, reason: `Sending to ${p.country} is paused: ${p.count} of ${p.sent} emails bounced in the last ${BOUNCE_PAUSE_DAYS} days (${Math.round(p.rate * 100)}%). Fix those addresses first.` })
+      else if (!mailboxConfigured(c.env, mailboxForCountry(lead.country))) skipped.push({ id: lead.id, company_name: lead.company_name, reason: `The ${MAILBOXES[mailboxForCountry(lead.country)].label} mailbox is not set up on the server yet` })
       else eligible.push(lead)
     }
-    const { plan, unplaced } = planSlots({ leads: eligible, taken, perDay, horizonDays: MAX_SCHEDULE_DAYS })
+    const { plan, unplaced } = planSlots({ leads: eligible, taken, perDay: caps, horizonDays: MAX_SCHEDULE_DAYS, blocked })
     return c.json({
-      confirmed: false, per_day: perDay,
+      confirmed: false, per_day: caps[PRIMARY], per_day_by_mailbox: caps,
       loaded: leads.length, no_draft: noDraft ?? 0, hit_ceiling: leads.length >= QUEUE_MAX_LEADS,
       plan: plan.map(p => ({
-        id: p.id, company_name: p.company_name, country: p.country,
+        id: p.id, company_name: p.company_name, country: p.country, mailbox: p.mailbox,
         send_at: new Date(p.sendAt).toISOString(), day: dhakaDateKey(p.sendAt),
         local_time: `${describeLocal(p.sendAt, p.tz)} (${p.tz})`, dhaka_time: describeDhaka(p.sendAt),
       })),
@@ -833,9 +892,9 @@ app.post('/queue-emails', async (c) => {
   const byId = new Map(eligible.filter(l => !pausedNow.has(countryKey(l.country))).map(l => [l.id, l]))
 
   const used = new Map()
-  for (const t of taken) used.set(t, (used.get(t) ?? 0) + 1)
-  const dayCount = new Map()
-  for (const t of taken) dayCount.set(dhakaDateKey(t), (dayCount.get(dhakaDateKey(t)) ?? 0) + 1)
+  for (const x of taken) used.set(x.t, (used.get(x.t) ?? 0) + 1)
+  const dayCount = new Map()   // "mailbox|Dhaka day" -> emails
+  for (const x of taken) dayCount.set(`${x.mb}|${dhakaDateKey(x.t)}`, (dayCount.get(`${x.mb}|${dhakaDateKey(x.t)}`) ?? 0) + 1)
 
   const skipped = []
   const done = []
@@ -844,12 +903,14 @@ app.post('/queue-emails', async (c) => {
     const name = lead?.company_name ?? String(item?.id ?? '')
     if (!lead) { skipped.push({ company_name: name, reason: 'No longer eligible to queue' }); continue }
     const tz = timeZoneForCountry(lead.country)
+    const mb = mailboxForCountry(lead.country)
+    const dayKey = ms => `${mb}|${dhakaDateKey(ms)}`
     const ms = Date.parse(item?.send_at)
     const now = Date.now()
-    if (!tz || !Number.isFinite(ms) || ms < now + 5 * 60 * 1000 || ms > now + MAX_SCHEDULE_DAYS * 24 * 60 * 60 * 1000 || !isValidSlot(tz, ms)) {
+    if (!tz || !Number.isFinite(ms) || ms < now + 5 * 60 * 1000 || ms > now + MAX_SCHEDULE_DAYS * 24 * 60 * 60 * 1000 || !isValidSlot(tz, ms, lead.country, blocked)) {
       skipped.push({ company_name: name, reason: 'That send time is not an allowed slot. Preview again.' }); continue
     }
-    if ((used.get(ms) ?? 0) >= MAX_PER_INSTANT || (dayCount.get(dhakaDateKey(ms)) ?? 0) >= perDay) {
+    if ((used.get(ms) ?? 0) >= MAX_PER_INSTANT || (dayCount.get(dayKey(ms)) ?? 0) >= caps[mb]) {
       skipped.push({ company_name: name, reason: 'That slot or day is already full. Preview again.' }); continue
     }
     const subject = String(lead.draft_subject).trim()
@@ -860,7 +921,7 @@ app.post('/queue-emails', async (c) => {
     if (updErr || !upd?.length) { skipped.push({ company_name: name, reason: 'Could not save the schedule' }); continue }
     // Recount the day from the database now that this email is saved. Two requests running at the
     // same moment can both pass the check above, so if the day went over its limit, take this one back.
-    const over = await dayIsOverLimit(supabase, ms, perDay)
+    const over = await dayIsOverLimit(supabase, ms, caps[mb], mb)
     if (over) {
       await supabase.from('employer_leads')
         .update({ scheduled_send_at: null, scheduled_subject: null, scheduled_body: null, scheduled_by: null })
@@ -868,7 +929,7 @@ app.post('/queue-emails', async (c) => {
       skipped.push({ company_name: name, reason: 'That day filled up while saving. Preview again.' }); continue
     }
     used.set(ms, (used.get(ms) ?? 0) + 1)
-    dayCount.set(dhakaDateKey(ms), (dayCount.get(dhakaDateKey(ms)) ?? 0) + 1)
+    dayCount.set(dayKey(ms), (dayCount.get(dayKey(ms)) ?? 0) + 1)
     done.push({ lead, ms, subject })
   }
   if (done.length) {
@@ -924,7 +985,7 @@ app.post('/scheduled-list', async (c) => {
       const ms = Date.parse(r.scheduled_send_at)
       const tz = timeZoneForCountry(r.country)
       return {
-        id: r.id, company_name: r.company_name, country: r.country, subject: r.scheduled_subject,
+        id: r.id, company_name: r.company_name, country: r.country, mailbox: mailboxForCountry(r.country), subject: r.scheduled_subject,
         send_at: r.scheduled_send_at, day: dhakaDateKey(ms),
         local_time: tz ? `${describeLocal(ms, tz)} (${tz})` : '', dhaka_time: describeDhaka(ms),
       }
@@ -939,14 +1000,16 @@ app.post('/:id/email-preview', async (c) => {
   const auth = await getOwner(c)
   if (auth.error) return c.json({ error: auth.error }, auth.status)
   const { data: lead, error } = await getSupabase(c.env).from('employer_leads')
-    .select('company_name, country, contact_email, cc_email, scheduled_subject, scheduled_body, draft_subject, draft_body')
+    .select('company_name, country, contact_email, cc_email, scheduled_subject, scheduled_body, draft_subject, draft_body, sender_mailbox, first_contacted_at')
     .eq('id', c.req.param('id')).maybeSingle()
   if (error) return c.json({ error: error.message }, 500)
   if (!lead) return c.json({ error: 'Lead not found' }, 404)
   const subject = String(lead.scheduled_subject ?? lead.draft_subject ?? '').trim()
   const text = String(lead.scheduled_body ?? lead.draft_body ?? '').trim()
   if (!subject || !text) return c.json({ error: 'This lead has no saved email' }, 404)
-  return c.json({ to: lead.contact_email, cc: validCc(lead), subject, body: `${text}\n\n${optOutFooter(lead.country, text)}` })
+  const mb = leadMailbox(lead)
+  const from = mailboxAddress(c.env, mb)
+  return c.json({ from, mailbox: mb, to: lead.contact_email, cc: validCc(lead), subject, body: applyMailboxSignature(`${text}\n\n${optOutFooter(lead.country, text)}`, from) })
 })
 
 // ── POST /api/v1/leads/cancel-all-scheduled ───────────────────────────────────
@@ -1119,19 +1182,27 @@ app.post('/auto-vet', async (c) => {
 // When an email bounces, one already scheduled about a month ahead is moved up
 // to go out now. The place it leaves, and any other day under the daily limit up
 // to the last scheduled day, is filled by leads that have never been queued.
-async function bouncedToday(supabase) {
-  const { count } = await supabase.from('employer_leads').select('id', { count: 'exact', head: true })
+async function bouncedToday(supabase, mb = null) {
+  let q = supabase.from('employer_leads').select('id', { count: 'exact', head: true })
     .eq('email_bounced', true).gte('email_bounced_at', new Date(dhakaDayStartMs(Date.now())).toISOString())
+  // Emails sent before the two mailboxes existed have no sender_mailbox: they came from the primary one.
+  if (mb === PRIMARY) q = q.or('sender_mailbox.is.null,sender_mailbox.eq.primary')
+  else if (mb) q = q.eq('sender_mailbox', mb)
+  const { count } = await q
   return Math.min(count ?? 0, MAX_BOUNCE_REPLACEMENTS_PER_DAY)
 }
 
-// Is it a working day, 09:00 to 15:59, for this employer at `ms`?
-function officeOpen(tz, ms) {
+// Is it a working day (not a weekend or holiday there), 09:00 to 15:59, for this employer at `ms`?
+function officeOpen(country, ms, blocked) {
+  const tz = timeZoneForCountry(country)
+  if (!tz) return false
   const p = localParts(ms, tz)
-  return p.h >= 9 && p.h < 16 && sendDaysFor(tz).has(new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay())
+  return p.h >= 9 && p.h < 16 && isWorkingDay(country, p.y, p.m, p.d, blocked)
 }
 
-async function replaceBounced(supabase, bounced) {
+// The freed place is in the mailbox the bounced email came from, so the replacement comes from a country
+// that mailbox sends to.
+async function replaceBounced(env, supabase, bounced) {
   const now = Date.now()
   // Only for emails sent in the last two days. An old bounce has no slot left to reuse.
   const recent = bounced.filter(l => now - Date.parse(l.first_contacted_at) < 48 * 60 * 60 * 1000)
@@ -1141,8 +1212,8 @@ async function replaceBounced(supabase, bounced) {
     .select('id', { count: 'exact', head: true })
     .eq('kind', 'note').like('summary', `${REPLACEMENT_NOTE}%`)
     .gte('created_at', new Date(dhakaDayStartMs(now)).toISOString())
-  const wanted = Math.min(recent.length, MAX_BOUNCE_REPLACEMENTS_PER_DAY - (usedToday ?? 0))
-  if (wanted <= 0) return 0
+  let budget = MAX_BOUNCE_REPLACEMENTS_PER_DAY - (usedToday ?? 0)
+  if (budget <= 0) return 0
 
   const { data: later, error } = await supabase.from('employer_leads')
     .select('id, company_name, country, stage, scheduled_send_at')
@@ -1150,27 +1221,37 @@ async function replaceBounced(supabase, bounced) {
     .order('scheduled_send_at', { ascending: true }).limit(1000)
   if (error || !later?.length) return 0
 
-  const paused = await pausedCountries(supabase)
+  const [paused, blocked] = await Promise.all([pausedCountries(supabase), loadBlocked(supabase)])
+  const caps = dailyCaps(env)
   const target = now + REPLACEMENT_SOURCE_DAYS * 24 * 60 * 60 * 1000
-  const donors = later
-    .filter(l => timeZoneForCountry(l.country) && !paused.has(countryKey(l.country)) && !['replied', 'negotiating', 'won', 'lost'].includes(l.stage))
-    .sort((a, b) => Math.abs(Date.parse(a.scheduled_send_at) - target) - Math.abs(Date.parse(b.scheduled_send_at) - target))
-
   const sendAt = now + REPLACEMENT_DELAY_MINUTES * 60 * 1000
-  const openNow = donors.filter(l => officeOpen(timeZoneForCountry(l.country), sendAt))
-  let picks = openNow.slice(0, wanted).map(l => ({ lead: l, at: sendAt }))
+  const picks = []
+  let taken = null
 
-  // Nobody is in office hours right now: use the employer's earliest free slot instead.
-  if (picks.length < wanted) {
-    const taken = await takenInstants(supabase)
-    if (taken) {
-      const rest = donors.filter(l => !openNow.includes(l)).slice(0, wanted - picks.length)
-      const { plan } = planSlots({ leads: rest, taken, perDay: MAX_EMAILS_PER_DAY, horizonDays: MAX_SCHEDULE_DAYS })
-      for (const p of plan) {
-        const lead = rest.find(l => l.id === p.id)
-        if (p.sendAt < Date.parse(lead.scheduled_send_at)) picks.push({ lead, at: p.sendAt })
+  for (const mb of MAILBOX_KEYS) {
+    const wanted = Math.min(recent.filter(l => (MAILBOX_KEYS.includes(l.sender_mailbox) ? l.sender_mailbox : PRIMARY) === mb).length, budget)
+    if (wanted <= 0 || !mailboxConfigured(env, mb)) continue
+    const donors = later
+      .filter(l => mailboxForCountry(l.country) === mb && timeZoneForCountry(l.country) && !paused.has(countryKey(l.country)) && !CLOSED_STAGES.includes(l.stage))
+      .sort((a, b) => Math.abs(Date.parse(a.scheduled_send_at) - target) - Math.abs(Date.parse(b.scheduled_send_at) - target))
+
+    const openNow = donors.filter(l => officeOpen(l.country, sendAt, blocked))
+    const mine = openNow.slice(0, wanted).map(l => ({ lead: l, at: sendAt }))
+
+    // Nobody is in office hours right now: use the employer's earliest free slot instead.
+    if (mine.length < wanted) {
+      taken = taken ?? await takenInstants(supabase)
+      if (taken) {
+        const rest = donors.filter(l => !openNow.includes(l)).slice(0, wanted - mine.length)
+        const { plan } = planSlots({ leads: rest, taken, perDay: caps, horizonDays: MAX_SCHEDULE_DAYS, blocked })
+        for (const p of plan) {
+          const lead = rest.find(l => l.id === p.id)
+          if (p.sendAt < Date.parse(lead.scheduled_send_at)) mine.push({ lead, at: p.sendAt })
+        }
       }
     }
+    picks.push(...mine)
+    budget -= mine.length
   }
 
   let moved = 0
@@ -1211,13 +1292,14 @@ export async function runGapFill(env) {
   if (!leads?.length) return out
 
   const paused = await pausedCountries(supabase)
-  const eligible = eligibleLeads(leads).eligible.filter(l => !paused.has(countryKey(l.country)))
+  const eligible = eligibleLeads(leads).eligible
+    .filter(l => !paused.has(countryKey(l.country)) && mailboxConfigured(env, mailboxForCountry(l.country)))
   if (!eligible.length) return out
-  const taken = await takenInstants(supabase, paused)
+  const [taken, blocked] = await Promise.all([takenInstants(supabase, paused), loadBlocked(supabase)])
   if (!taken) return { ...out, error: 'Could not read current sends' }
 
   const endMs = dhakaDayStartMs(Date.parse(last.scheduled_send_at)) + 24 * 60 * 60 * 1000
-  const { plan } = planSlots({ leads: eligible, taken, perDay: dailyCap(env), horizonDays: (endMs - Date.now()) / (24 * 60 * 60 * 1000) })
+  const { plan } = planSlots({ leads: eligible, taken, perDay: dailyCaps(env), horizonDays: (endMs - Date.now()) / (24 * 60 * 60 * 1000), blocked })
 
   const byId = new Map(eligible.map(l => [l.id, l]))
   const notes = []
@@ -1239,38 +1321,37 @@ export async function runGapFill(env) {
   return out
 }
 
-// ── Keeping every day at 20: top up from later in the queue ───────────────────
-// A paused country (bounces) leaves holes in the days it was scheduled on. Every inbox-check
-// run counts, for today and the next TOPUP_DAYS_AHEAD days, the emails that can actually go
-// out (sent today + scheduled for countries that are not paused). A day that is short is topped
-// up with emails taken from the far end of the queue, latest first, from other countries.
-// Today uses office hours until 15:45 local when the morning window has passed.
-// Emails for Arab countries that were scheduled on a day other than Saturday or Sunday are
-// moved to the next Saturday or Sunday with room. Switch off with AUTO_FILL_GAPS = "off".
+// ── Keeping every day full: top up from later in the queue ────────────────────
+// Each mailbox has its own daily number (Europe from partnerships@, the rest from rezaul@partners).
+// Every inbox-check run first repairs the schedule:
+//   * an email on a day that is a weekend or public holiday in its country moves to the next working day
+//   * an email on a day that is already over its mailbox's daily limit moves to a later day
+// then counts, for today and the next TOPUP_DAYS_AHEAD days, the emails that can actually go out (sent today +
+// scheduled for countries that are not paused), per mailbox. A mailbox-day that is short is topped up with
+// emails taken from the far end of the queue, latest first. Today uses office hours until 15:45 local when
+// the morning window has passed. Switch off with AUTO_FILL_GAPS = "off".
 const TOPUP_DAYS_AHEAD = 5
 const TOPUP_PER_RUN = 6                      // keeps a run inside the Worker's call limit
-const TOPUP_NOTE = 'Moved up to keep the day at 20'
-const REALIGN_NOTE = 'Moved to Saturday or Sunday: emails to Arab countries and Georgia only go out on those days'
+const TOPUP_NOTE = 'Moved up to keep the day full'
+const REALIGN_NOTE = 'Moved to a later day: that day is a weekend or holiday in their country'
+const OVERFLOW_NOTE = 'Moved to a later day: that day was already full for the sending mailbox'
 const CLOSED_STAGES = ['replied', 'negotiating', 'won', 'lost']
-const DAY_MS = 24 * 60 * 60 * 1000
-
-function localDow(tz, ms) {
-  const p = localParts(ms, tz)
-  return new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay()
-}
 
 async function sentTodayInstants(supabase) {
-  const rows = await fetchAll((from, to) => supabase.from('employer_lead_activities').select('created_at')
+  const rows = await fetchAll((from, to) => supabase.from('employer_lead_activities').select('created_at, mailbox')
     .eq('kind', 'email_sent').not('summary', 'like', `${AUTO_SUMMARY_PREFIX}%`)
     .gte('created_at', new Date(dhakaDayStartMs(Date.now())).toISOString()).order('id').range(from, to))
-  return rows.map(r => Date.parse(r.created_at)).filter(Number.isFinite)
+  return rows
+    .map(r => ({ t: Date.parse(r.created_at), mb: MAILBOX_KEYS.includes(r.mailbox) ? r.mailbox : PRIMARY }))
+    .filter(x => Number.isFinite(x.t))
 }
 
 export async function runDayTopUp(env) {
-  const out = { moved: 0, realigned: 0 }
+  const out = { moved: 0, realigned: 0, overflow: 0 }
   if (String(env.AUTO_FILL_GAPS ?? 'on').toLowerCase() === 'off' || !zohoConfigured(env)) return out
   const supabase = getSupabase(env)
-  const perDay = dailyCap(env)
+  // A mailbox that is not set up cannot send, so it gets no places.
+  const caps = Object.fromEntries(MAILBOX_KEYS.map(mb => [mb, mailboxConfigured(env, mb) ? dailyCaps(env)[mb] : 0]))
   const now = Date.now()
   const todayStart = dhakaDayStartMs(now)
   const horizonEnd = todayStart + (TOPUP_DAYS_AHEAD + 1) * DAY_MS
@@ -1284,46 +1365,72 @@ export async function runDayTopUp(env) {
   } catch (e) { return { ...out, error: e.message } }
   if (!rows.length) return out
 
-  const paused = await pausedCountries(supabase)
+  const [paused, blocked] = await Promise.all([pausedCountries(supabase), loadBlocked(supabase)])
   const at = l => Date.parse(l.scheduled_send_at)
+  const mbOf = l => mailboxForCountry(l.country)
+  const dayOf = (mb, t) => `${mb}|${dhakaDateKey(t)}`
   const live = rows.filter(l => timeZoneForCountry(l.country) && !paused.has(countryKey(l.country))
     && !CLOSED_STAGES.includes(l.stage) && !l.do_not_contact && !l.email_bounced)
-  const onSendDay = l => { const tz = timeZoneForCountry(l.country); return sendDaysFor(tz).has(localDow(tz, at(l))) }
+  const onWorkingDay = l => {
+    const p = localParts(at(l), timeZoneForCountry(l.country))
+    return isWorkingDay(l.country, p.y, p.m, p.d, blocked)
+  }
   const notes = []
   const noteFor = (lead, text) => notes.push({ lead_id: lead.id, kind: 'note', summary: text })
 
-  // 1. Arab-country emails scheduled on the wrong day go to the next Saturday or Sunday with room.
-  const misplaced = live.filter(l => isArabCountry(l.country) && !onSendDay(l))
+  // 1a. Emails on a weekend or holiday of their country.
+  const misplaced = live.filter(l => !onWorkingDay(l))
   const misplacedIds = new Set(misplaced.map(l => l.id))
-  if (misplaced.length) {
-    const taken = [...sent, ...live.filter(l => !misplacedIds.has(l.id)).map(at)]
-    const { plan } = planSlots({ leads: misplaced, taken, nowMs: now, perDay, horizonDays: MAX_SCHEDULE_DAYS })
+
+  // 1b. Emails on a day that already holds more than its mailbox's daily limit: the first ones in time order
+  // (after what was already sent today) keep their place, the rest move.
+  const overflow = []
+  const filled = new Map()
+  for (const x of sent) filled.set(dayOf(x.mb, x.t), (filled.get(dayOf(x.mb, x.t)) ?? 0) + 1)
+  for (const l of live) {
+    if (misplacedIds.has(l.id) || at(l) < todayStart) continue
+    const key = dayOf(mbOf(l), at(l))
+    const n = (filled.get(key) ?? 0) + 1
+    filled.set(key, n)
+    if (n > caps[mbOf(l)]) overflow.push(l)
+  }
+  const overflowIds = new Set(overflow.map(l => l.id))
+
+  const moving = [...misplaced, ...overflow]
+  const movingIds = new Set([...misplacedIds, ...overflowIds])
+  if (moving.length) {
+    const takenFixed = [...sent, ...live.filter(l => !movingIds.has(l.id)).map(l => ({ t: at(l), mb: mbOf(l) }))]
+    const { plan } = planSlots({ leads: moving, taken: takenFixed, nowMs: now, perDay: caps, horizonDays: MAX_SCHEDULE_DAYS, blocked })
     for (const p of plan.slice(0, TOPUP_PER_RUN)) {
-      const lead = misplaced.find(l => l.id === p.id)
+      const lead = moving.find(l => l.id === p.id)
       const { data: upd } = await supabase.from('employer_leads')
         .update({ scheduled_send_at: new Date(p.sendAt).toISOString() })
         .eq('id', lead.id).eq('scheduled_send_at', lead.scheduled_send_at).select('id')
       if (!upd?.length) continue
-      noteFor(lead, `${REALIGN_NOTE}: now goes out ${describeLocal(p.sendAt, p.tz)} their time.`)
+      const wasMisplaced = misplacedIds.has(lead.id)
+      noteFor(lead, `${wasMisplaced ? REALIGN_NOTE : OVERFLOW_NOTE}: now goes out ${describeLocal(p.sendAt, p.tz)} their time.`)
       lead.scheduled_send_at = new Date(p.sendAt).toISOString()
-      misplacedIds.delete(lead.id)
-      out.realigned += 1
+      movingIds.delete(lead.id)
+      if (wasMisplaced) out.realigned += 1; else out.overflow += 1
     }
   }
 
-  // 2. Top up days that are short.
-  const counted = live.filter(l => !misplacedIds.has(l.id))
+  // 2. Top up mailbox-days that are short. Emails still waiting to move (above) are not counted.
+  const counted = live.filter(l => !movingIds.has(l.id))
   const near = counted.filter(l => at(l) < horizonEnd)
-  const taken = [...sent, ...near.map(at)]
+  const taken = [...sent, ...near.map(l => ({ t: at(l), mb: mbOf(l) }))]
   const perDayCount = new Map()
-  for (const t of taken) perDayCount.set(dhakaDateKey(t), (perDayCount.get(dhakaDateKey(t)) ?? 0) + 1)
+  for (const x of taken) perDayCount.set(dayOf(x.mb, x.t), (perDayCount.get(dayOf(x.mb, x.t)) ?? 0) + 1)
   let short = false
-  for (let i = 0; i <= TOPUP_DAYS_AHEAD; i++) {
-    if ((perDayCount.get(dhakaDateKey(todayStart + i * DAY_MS)) ?? 0) < perDay) { short = true; break }
+  for (const mb of MAILBOX_KEYS) {
+    if (!caps[mb]) continue
+    for (let i = 0; i <= TOPUP_DAYS_AHEAD; i++) {
+      if ((perDayCount.get(dayOf(mb, todayStart + i * DAY_MS)) ?? 0) < caps[mb]) { short = true; break }
+    }
   }
   const donors = counted.filter(l => at(l) >= horizonEnd).sort((a, b) => at(b) - at(a)).slice(0, 300)
   if (short && donors.length) {
-    const { plan } = planSlots({ leads: donors, taken, nowMs: now, perDay, horizonDays: TOPUP_DAYS_AHEAD, extendToday: true })
+    const { plan } = planSlots({ leads: donors, taken, nowMs: now, perDay: caps, horizonDays: TOPUP_DAYS_AHEAD, extendToday: true, blocked })
     for (const p of plan.slice(0, TOPUP_PER_RUN)) {
       const lead = donors.find(l => l.id === p.id)
       const { data: upd } = await supabase.from('employer_leads')
@@ -1350,17 +1457,29 @@ export async function runScheduledSends(env) {
   const supabase = getSupabase(env)
   const { data: due, error } = await supabase
     .from('employer_leads')
-    .select('id, stage, country, scheduled_send_at, scheduled_subject, scheduled_body, scheduled_by')
+    .select('id, stage, country, sender_mailbox, first_contacted_at, scheduled_send_at, scheduled_subject, scheduled_body, scheduled_by')
     .not('scheduled_send_at', 'is', null)
     .lte('scheduled_send_at', new Date().toISOString())
     .order('scheduled_send_at', { ascending: true })
-    .limit(20)
+    .limit(60)
   if (error) return { ...out, error: error.message }
 
   const note = (lead_id, summary) =>
     supabase.from('employer_lead_activities').insert({ lead_id, kind: 'note', summary })
 
-  const paused = await pausedCountries(supabase)
+  if (!due?.length) return out
+  const [paused, blocked] = await Promise.all([pausedCountries(supabase), loadBlocked(supabase)])
+
+  // Drops a due email that has waited more than a day, with a note, so a stuck row never blocks the ones behind it.
+  const dropIfStale = async (row, why) => {
+    if (Date.now() - Date.parse(row.scheduled_send_at) <= STALE_SCHEDULE_HOURS * 60 * 60 * 1000) return
+    const { data: cleared } = await supabase.from('employer_leads')
+      .update({ scheduled_send_at: null, scheduled_subject: null, scheduled_body: null, scheduled_by: null })
+      .eq('id', row.id).eq('scheduled_send_at', row.scheduled_send_at).select('id')
+    if (cleared?.length) { await note(row.id, `Scheduled email not sent: ${why} Reschedule it if you still want it to go.`); out.cancelled += 1 }
+  }
+
+  const full = new Set()   // mailboxes that reached their daily limit in this run
   let handled = 0
   for (const row of due ?? []) {
     if (handled >= MAX_SCHEDULED_PER_RUN) break
@@ -1376,22 +1495,25 @@ export async function runScheduledSends(env) {
       }
       continue
     }
-    // Emails to Arab countries and Georgia only go out on Saturday and Sunday (their own calendar). One that is
-    // due on another day is left alone for the realign step to move; if it is a day late it is dropped
-    // with a note, so a stuck row can never block the ones behind it.
-    if (isArabCountry(row.country)) {
-      const tzRow = timeZoneForCountry(row.country)
-      if (!sendDaysFor(tzRow).has(localDow(tzRow, Date.now()))) {
+    // No sending on a weekend or public holiday of the employer's country. One that is due on such a day is left
+    // for the repair step in runDayTopUp to move; if it is a day late it is dropped.
+    const tzRow = timeZoneForCountry(row.country)
+    if (tzRow) {
+      const lp = localParts(Date.now(), tzRow)
+      if (!isWorkingDay(row.country, lp.y, lp.m, lp.d, blocked)) {
         out.waiting += 1
-        if (Date.now() - Date.parse(row.scheduled_send_at) > STALE_SCHEDULE_HOURS * 60 * 60 * 1000) {
-          const { data: cleared } = await supabase.from('employer_leads')
-            .update({ scheduled_send_at: null, scheduled_subject: null, scheduled_body: null, scheduled_by: null })
-            .eq('id', row.id).eq('scheduled_send_at', row.scheduled_send_at).select('id')
-          if (cleared?.length) { await note(row.id, 'Scheduled email not sent: emails to Arab countries and Georgia only go out on Saturday and Sunday. Reschedule it if you still want it to go.'); out.cancelled += 1 }
-        }
+        await dropIfStale(row, 'today is a weekend or public holiday in their country.')
         continue
       }
     }
+    // The mailbox that sends this email must be set up, and must still have room today.
+    const mb = leadMailbox(row)
+    if (!mailboxConfigured(env, mb)) {
+      out.waiting += 1
+      await dropIfStale(row, `the ${MAILBOXES[mb].label} mailbox is not set up on the server.`)
+      continue
+    }
+    if (full.has(mb)) { out.waiting += 1; continue }
     handled += 1
     // Claim it. If another run got there first, the update matches nothing.
     const { data: claimed } = await supabase.from('employer_leads')
@@ -1415,13 +1537,15 @@ export async function runScheduledSends(env) {
     if (result.success) { out.sent += 1; continue }
 
     if (result.dailyLimitHit || result.transient) {
-      // Put it back for the next run and stop for now. (A temporary lookup failure is retried; the 24 hour
-      // late rule above still drops it if it keeps failing.)
+      // Put it back for the next run. (A temporary lookup failure is retried; the 24 hour late rule above
+      // still drops it if it keeps failing.) When one mailbox is full the other mailbox keeps sending.
+      // A transient failure stops the run.
       await supabase.from('employer_leads').update({
         scheduled_send_at: row.scheduled_send_at, scheduled_subject: row.scheduled_subject,
         scheduled_body: row.scheduled_body, scheduled_by: row.scheduled_by,
       }).eq('id', row.id)
       out.waiting += 1
+      if (result.dailyLimitHit) { full.add(mb); handled -= 1; continue }
       break
     }
     await note(row.id, `Scheduled email not sent: ${result.error}`)
@@ -1464,18 +1588,19 @@ function autoMode(env) {
   return m === 'on' || m === 'dry' ? m : 'off'
 }
 
-function localWindowOpen(tz, nowMs = Date.now()) {
+function localWindowOpen(country, blocked, nowMs = Date.now()) {
+  const tz = timeZoneForCountry(country)
+  if (!tz) return false
   const p = localParts(nowMs, tz)
   if (p.h < LOCAL_SEND_FROM_HOUR || p.h >= LOCAL_SEND_TO_HOUR) return false
-  const dow = new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay()
-  return sendDaysFor(tz).has(dow)
+  return isWorkingDay(country, p.y, p.m, p.d, blocked)
 }
 
 async function loadDueFollowUps(supabase) {
   const today = new Date().toISOString().slice(0, 10)
   const { data, error } = await supabase
     .from('employer_leads')
-    .select('id, company_name, country, contact_name, draft_subject, draft_body, next_follow_up, last_contacted_at, auto_follow_up_attempts, consent_on_record')
+    .select('id, company_name, country, contact_name, draft_subject, draft_body, next_follow_up, last_contacted_at, auto_follow_up_attempts, consent_on_record, sender_mailbox, first_contacted_at')
     .eq('stage', 'contacted')
     .eq('do_not_contact', false)
     .eq('email_bounced', false)
@@ -1490,14 +1615,14 @@ async function loadDueFollowUps(supabase) {
 }
 
 // Leads that are due AND allowed AND whose local time is inside the send window right now.
-function readyNow(rows, env, out) {
+function readyNow(rows, env, out, blocked) {
   const needConsent = consentCountries(env)
   const ready = []
   for (const row of rows) {
     if (needConsent.has(countryKey(row.country)) && !row.consent_on_record) { out.consentRequired += 1; continue }
     const tz = timeZoneForCountry(row.country)
     if (!tz) { out.noTimezone += 1; continue }
-    if (!localWindowOpen(tz)) continue
+    if (!localWindowOpen(row.country, blocked)) continue
     if (row.last_contacted_at && Date.now() - Date.parse(row.last_contacted_at) < AUTO_FOLLOW_UP_MIN_DAYS * 24 * 60 * 60 * 1000) {
       out.skipped += 1; continue
     }
@@ -1522,25 +1647,34 @@ export async function runAutoFollowUps(env) {
 
   const { rows, error } = await loadDueFollowUps(supabase)
   if (error) return { ...out, error: error.message }
-  let ready = readyNow(rows, env, out)
+  if (rows.length === 0) return out
+  const blocked = await loadBlocked(supabase)
+  let ready = readyNow(rows, env, out, blocked)
   if (ready.length === 0) return out
 
-  // Budget left today (Dhaka day). Dry runs send nothing, so they use none.
-  let remaining = 10
+  // A follow-up goes out from the mailbox of the first email. Budget left today (Dhaka day) is counted per
+  // mailbox. Dry runs send nothing, so they use none.
+  const remaining = { [PRIMARY]: 10, [PARTNERS]: 10 }
   if (!dry) {
     const since = new Date(dhakaDayStartMs(Date.now())).toISOString()
-    const { count: sentToday, error: cntErr } = await supabase.from('employer_lead_activities')
-      .select('id', { count: 'exact', head: true })
-      .eq('kind', 'email_sent').like('summary', `${AUTO_SUMMARY_PREFIX}%`).gte('created_at', since)
-    if (cntErr) return { ...out, error: cntErr.message }
-    remaining = autoDailyCap(env) - (sentToday ?? 0)
-    if (remaining <= 0) return { ...out, capReached: true }
+    const caps = autoDailyCaps(env)
+    for (const mb of MAILBOX_KEYS) {
+      remaining[mb] = 0
+      if (!mailboxConfigured(env, mb)) continue
+      const { count: sentToday, error: cntErr } = await supabase.from('employer_lead_activities')
+        .select('id', { count: 'exact', head: true })
+        .eq('kind', 'email_sent').eq('mailbox', mb).like('summary', `${AUTO_SUMMARY_PREFIX}%`).gte('created_at', since)
+      if (cntErr) return { ...out, error: cntErr.message }
+      remaining[mb] = caps[mb] - (sentToday ?? 0)
+    }
+    if (MAILBOX_KEYS.every(mb => remaining[mb] <= 0)) return { ...out, capReached: true }
   }
 
   const paused = await pausedCountries(supabase)
   ready = ready.filter(r => !paused.get(countryKey(r.country)) || (out.skipped += 1, false))
+  ready = ready.filter(r => dry || remaining[leadMailbox(r)] > 0 || (out.skipped += 1, false))
 
-  const perRun = Math.min(remaining, Math.max(1, Math.min(Number(env.AUTO_FOLLOW_UP_PER_RUN) || AUTO_FOLLOW_UP_PER_RUN_DEFAULT, 10)))
+  const perRun = Math.min(MAILBOX_KEYS.reduce((n, mb) => n + Math.max(remaining[mb], 0), 0), Math.max(1, Math.min(Number(env.AUTO_FOLLOW_UP_PER_RUN) || AUTO_FOLLOW_UP_PER_RUN_DEFAULT, 10)))
   const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
 
   // A failed attempt is retried tomorrow; after MAX_AUTO_ATTEMPTS the lead is handed back to the owner.
@@ -1559,6 +1693,8 @@ export async function runAutoFollowUps(env) {
   let handled = 0
   for (const row of ready) {
     if (handled >= perRun) break
+    const mb = leadMailbox(row)
+    if (!dry && remaining[mb] <= 0) continue
 
     // Only a lead with exactly one email sent so far. Zero means it was reached some other way
     // (WhatsApp), two or more means the follow-up already went and the sequence is finished.
@@ -1596,11 +1732,14 @@ export async function runAutoFollowUps(env) {
     if (!claimed?.length) continue
 
     const result = await sendLeadEmail(env, supabase, row.id, draft.subject, draft.body, null, { auto: true })
-    if (result.success) { out.sent += 1; continue }
+    if (result.success) { out.sent += 1; remaining[mb] -= 1; continue }
     if (result.dailyLimitHit) {
+      // This mailbox is full for today; the other one keeps going.
       await supabase.from('employer_leads').update({ next_follow_up: row.next_follow_up }).eq('id', row.id)
+      remaining[mb] = 0
+      handled -= 1
       out.waiting += 1
-      break
+      continue
     }
     await recordFailure(row, result.error)
   }
@@ -1670,12 +1809,76 @@ export async function runDailySummary(env) {
   console.log('[leads] daily summary\n' + text)
   if (!to || !zohoConfigured(env)) return { logged: true }
   try {
-    await sendViaZoho(env, { to, subject: `Follow-up summary ${new Date().toISOString().slice(0, 10)}`, html: textToHtml(text) })
+    await sendViaZoho(env, configuredMailboxes(env)[0], { to, subject: `Follow-up summary ${new Date().toISOString().slice(0, 10)}`, html: textToHtml(text) })
     return { emailed: true }
   } catch (err) {
     return { logged: true, error: err?.message ?? String(err) }
   }
 }
+
+// ── Holidays the owner adds (Islamic holidays and other moving dates) ───────────
+// Built-in fixed holidays live in lib/holidays.js. These routes manage the dates in public.country_holidays.
+// country is a country name the app knows, or "@islamic" for every country in ISLAMIC_COUNTRIES.
+const HOLIDAY_MAX_DAYS = 14
+const dateOk = v => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v))) return null
+  const ms = Date.parse(`${v}T00:00:00Z`)
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === v ? ms : null
+}
+
+app.post('/holidays-list', async (c) => {
+  const auth = await getOwner(c)
+  if (auth.error) return c.json({ error: auth.error }, auth.status)
+  const from = new Date(Date.now() - 30 * DAY_MS).toISOString().slice(0, 10)
+  const { data, error } = await getSupabase(c.env).from('country_holidays')
+    .select('id, country, holiday_date, name').gte('holiday_date', from)
+    .order('holiday_date', { ascending: true }).order('country').limit(500)
+  if (error) return c.json({ error: error.message }, 500)
+  return c.json({
+    rows: data ?? [], countries: knownCountryNames(),
+    islamic_group: ISLAMIC_GROUP, islamic_countries: ISLAMIC_COUNTRIES,
+  })
+})
+
+app.post('/holidays-add', async (c) => {
+  const auth = await getOwner(c)
+  if (auth.error) return c.json({ error: auth.error }, auth.status)
+  let body
+  try { body = await c.req.json() } catch { return c.json({ error: 'Invalid JSON body' }, 400) }
+
+  const raw = String(body?.country ?? '').trim()
+  const group = raw === ISLAMIC_GROUP
+  const country = group ? ISLAMIC_GROUP : canonicalCountry(raw)
+  if (!group && !knownCountryNames().includes(country)) return c.json({ error: 'Pick a country from the list' }, 400)
+
+  const startMs = dateOk(String(body?.start_date ?? ''))
+  const endMs = body?.end_date ? dateOk(String(body.end_date)) : startMs
+  if (startMs === null || endMs === null) return c.json({ error: 'Dates must look like 2027-03-21' }, 400)
+  if (endMs < startMs) return c.json({ error: 'The end date is before the start date' }, 400)
+  const days = Math.round((endMs - startMs) / DAY_MS) + 1
+  if (days > HOLIDAY_MAX_DAYS) return c.json({ error: `A holiday can last at most ${HOLIDAY_MAX_DAYS} days. Add longer ones in two parts.` }, 400)
+  const name = String(body?.name ?? '').trim().slice(0, 100) || null
+
+  const rows = Array.from({ length: days }, (_, i) => ({
+    country, holiday_date: new Date(startMs + i * DAY_MS).toISOString().slice(0, 10), name, created_by: auth.profile.id,
+  }))
+  const { error } = await getSupabase(c.env).from('country_holidays').upsert(rows, { onConflict: 'country,holiday_date' })
+  if (error) return c.json({ error: error.message }, 500)
+  return c.json({ success: true, added: rows.length })
+})
+
+app.post('/holidays-remove', async (c) => {
+  const auth = await getOwner(c)
+  if (auth.error) return c.json({ error: auth.error }, auth.status)
+  let body
+  try { body = await c.req.json() } catch { return c.json({ error: 'Invalid JSON body' }, 400) }
+  const id = Number(body?.id)
+  if (!Number.isInteger(id) || id <= 0) return c.json({ error: 'Missing holiday id' }, 400)
+  const { data, error } = await getSupabase(c.env).from('country_holidays').delete().eq('id', id).select('id')
+  if (error) return c.json({ error: error.message }, 500)
+  if (!data?.length) return c.json({ error: 'Holiday not found' }, 404)
+  return c.json({ success: true })
+})
 
 // ── POST /api/v1/leads/:id/convert ────────────────────────────────────────────
 app.post('/:id/convert', async (c) => {
