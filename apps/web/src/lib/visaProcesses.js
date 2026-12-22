@@ -136,8 +136,9 @@ const DATA = {
   ]],
   'Poland': [['polska', 'warsaw'], [
     s('documents', 'draft', 'Job Offer & Documents', 'Passport, signed contract and employer documents'),
-    s('work_permit', 'submitted', 'Type A Work Permit', 'Employer files on praca.gov.pl; PLN 400 for over 3 months'),
-    s('stamping', 'at_embassy', 'Visa at VFS India', 'D visa by e-Konsulat draw; file in person in India; EUR 200'),
+    s('work_permit', 'submitted', 'Work Permit Processing', 'Employer files Type A permit on praca.gov.pl; PLN 400 for over 3 months'),
+    s('permit_issued', 'in_review', 'Work Permit Issued', 'Employer has the Type A work permit'),
+    s('stamping', 'at_embassy', 'Visa Processing', 'D visa by e-Konsulat draw; file in person in India; EUR 200'),
     s('visa_issued', 'approved', 'Visa Issued', 'Visa or permit is in hand'),
     s('bmet', 'approved', 'BMET Clearance', 'Demand attested by Bangladesh Embassy Warsaw; EC card'),
     s('departed', 'approved', 'Departure', 'Fly with D visa and EC card; work starts within 12 months'),
@@ -333,13 +334,16 @@ const DATA = {
   ]],
 }
 
+const SELECTED = s('selected', 'draft', 'Selected', 'Worker selected for the job')
+
 const PROCESSES = Object.entries(DATA).map(([name, [aliases, steps]]) => ({
-  name, aliases: [name.toLowerCase(), ...aliases], steps,
+  name, aliases: [name.toLowerCase(), ...aliases], steps: [SELECTED, ...steps],
 }))
 
 const GENERAL = {
   name: 'General', aliases: [],
   steps: [
+    SELECTED,
     s('documents', 'draft', 'Documents Collected', 'Passport, photos and signed contract received'),
     s('requested', 'submitted', 'Submitted', 'Application submitted to authority'),
     s('review', 'in_review', 'In Review', 'Under review by visa authority'),
