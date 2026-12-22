@@ -161,7 +161,7 @@ export default function VisaDetail({ visa: initialVisa, onClose, onUpdated, view
                 {PREFERRED_COUNTRIES.map(c => <option key={c} value={c}>{c}</option>)}
               </select>
             </div>
-            <EmployerSelect value={editForm.employer_id} onChange={v => setEditForm(f => ({ ...f, employer_id: v }))} />
+            <EmployerSelect country={editForm.country || ''} value={editForm.employer_id} onChange={v => setEditForm(f => ({ ...f, employer_id: v }))} />
             <div>
               <label htmlFor="edit-deadline" className="text-xs text-slate-500 block mb-1">Target date</label>
               <input id="edit-deadline" type="date" value={editForm.deadline} onChange={e => setEditForm(f => ({ ...f, deadline: e.target.value }))}

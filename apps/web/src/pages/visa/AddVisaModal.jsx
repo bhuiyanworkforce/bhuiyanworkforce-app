@@ -122,7 +122,7 @@ export default function AddVisaModal({ onClose, onSaved }) {
               </select>
             </label>
           </div>
-          <EmployerSelect value={form.employer_id} onChange={v=>set('employer_id',v)} />
+          <EmployerSelect country={form.country} value={form.employer_id} onChange={v=>set('employer_id',v)} />
           {form.country && (
             <div className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-slate-400">
               <p className="font-semibold text-slate-300 mb-1">{visaProcess(form.country).name} process</p>

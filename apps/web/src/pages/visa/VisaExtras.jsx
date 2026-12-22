@@ -2,8 +2,8 @@ import PropTypes from 'prop-types'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 
-const DATES = [['permit_submitted_on', 'Permit submitted'], ['permit_issued_on', 'Permit issued'], ['permit_expires_on', 'Permit expires'],
-  ['visa_submitted_on', 'Visa submitted'], ['visa_issued_on', 'Visa issued'], ['visa_expires_on', 'Visa expires']]
+const DATES = [['permit_submitted_on', 'Application submitted'], ['permit_issued_on', 'Permit issued'], ['permit_expires_on', 'Permit expires'],
+  ['visa_submitted_on', 'Visa applied'], ['visa_issued_on', 'Visa issued'], ['visa_expires_on', 'Visa expires']]
 const DOCS = ['Passport', 'Signed contract', 'Work permit', 'Visa', 'Police clearance', 'Medical report']
 const card = 'bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col gap-2'
 const input = 'bg-slate-800 rounded-xl px-3 py-2 text-sm text-slate-100'
