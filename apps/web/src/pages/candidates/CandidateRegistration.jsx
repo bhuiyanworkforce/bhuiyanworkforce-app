@@ -92,6 +92,8 @@ export default function CandidateRegistration({ candidate, role, viewOnly, onCha
     ['Trade test', candidate.trade_test],
     ['BMET card', candidate.bmet_card],
     ['Their note', candidate.registration_note],
+    ['Tagged link', [candidate.utm_source, candidate.utm_medium, candidate.utm_campaign].filter(Boolean).join(' / ')],
+    ['Heard from', candidate.heard_from],
     ['Registered', candidate.source === 'website' ? `Website, ${day(candidate.consent_at)}` : null],
   ].filter(([, v]) => v)
 
