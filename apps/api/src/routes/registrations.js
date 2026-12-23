@@ -64,6 +64,10 @@ export function toRecord(body) {
     trade_test: text(body.hasTradeTest, 60),
     bmet_card: text(body.hasBMET, 60),
     registration_note: text(body.coverLetter, 4000),
+    utm_source: text(body.utm_source, 100),
+    utm_medium: text(body.utm_medium, 100),
+    utm_campaign: text(body.utm_campaign, 100),
+    heard_from: text(body.heardFrom, 40),
   }
 }
 
