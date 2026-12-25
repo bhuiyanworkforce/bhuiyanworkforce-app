@@ -1,4 +1,5 @@
 import PropTypes from 'prop-types'
+import CountryPicker from '../../components/CountryPicker'
 import { useEffect, useState } from 'react'
 import * as XLSX from 'xlsx'
 import { X, Upload } from 'lucide-react'
@@ -186,7 +187,7 @@ export default function ImportLeadsModal({ onClose, onImported }) {
               </label>
               <label className="flex flex-col gap-1">
                 <span className="text-xs text-slate-500 font-semibold">Country for rows that have none</span>
-                <input value={defaultCountry} onChange={e => setDefaultCountry(e.target.value)} placeholder="e.g. Greece" className={inputClass} />
+                <CountryPicker value={defaultCountry} onChange={setDefaultCountry} className={inputClass} />
               </label>
               <label className="flex flex-col gap-1">
                 <span className="text-xs text-slate-500 font-semibold">Found through</span>

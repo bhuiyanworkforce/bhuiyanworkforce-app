@@ -1,4 +1,5 @@
 import PropTypes from 'prop-types'
+import CountryPicker from '../../components/CountryPicker'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
@@ -274,7 +275,9 @@ function AddLeadModal({ onClose, onSaved }) {
   const field = (key, text, props = {}) => (
     <label className="flex flex-col gap-1">
       <span className="text-xs text-slate-500 font-semibold">{text}</span>
-      <input value={form[key]} onChange={e => set(key, e.target.value)} className={inputClass} {...props} />
+      {key === 'country'
+        ? <CountryPicker value={form.country} onChange={v => set('country', v)} className={inputClass} />
+        : <input value={form[key]} onChange={e => set(key, e.target.value)} className={inputClass} {...props} />}
     </label>
   )
 
@@ -867,7 +870,9 @@ function EditLeadModal({ lead, onClose, onSaved }) {
   const field = (key, text, props = {}) => (
     <label className="flex flex-col gap-1">
       <span className="text-xs text-slate-500 font-semibold">{text}</span>
-      <input value={form[key]} onChange={e => set(key, e.target.value)} className={inputClass} {...props} />
+      {key === 'country'
+        ? <CountryPicker value={form.country} onChange={v => set('country', v)} className={inputClass} />
+        : <input value={form[key]} onChange={e => set(key, e.target.value)} className={inputClass} {...props} />}
     </label>
   )
 
