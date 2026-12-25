@@ -21,6 +21,25 @@
 // mondays: [month, n] the nth Monday of the month (n = -1 means the last one).
 // midsummer: the Friday between 19 and 25 June (Midsummer Eve).
 const HOLIDAYS = {
+  // Countries that had no entry: New Year and Christmas at least.
+  'andorra': { f: '1/1 12/25' },
+  'australia': { f: '1/1 12/25' },
+  'belarus': { f: '1/1 12/25' },
+  'canada': { f: '1/1 12/25' },
+  'fiji': { f: '1/1 12/25' },
+  'hong kong': { f: '1/1 12/25' },
+  'iceland': { f: '1/1 12/25' },
+  'indonesia': { f: '1/1 12/25' },
+  'liechtenstein': { f: '1/1 12/25' },
+  'moldova': { f: '1/1 12/25' },
+  'monaco': { f: '1/1 12/25' },
+  'new zealand': { f: '1/1 12/25' },
+  'philippines': { f: '1/1 12/25' },
+  'san marino': { f: '1/1 12/25' },
+  'south africa': { f: '1/1 12/25' },
+  'south korea': { f: '1/1 12/25' },
+  'sri lanka': { f: '1/1 12/25' },
+  'united states': { f: '1/1 12/25' },
   // ── Europe ──
   poland: { f: '1/1 1/6 5/1 5/3 8/15 11/1 11/11 12/24 12/25 12/26', e: 'w', off: [0, 1, 49, 60] },
   greece: { f: '1/1 1/6 3/25 5/1 8/15 10/28 12/25 12/26', e: 'o', off: [-48, -2, 1, 50] },
