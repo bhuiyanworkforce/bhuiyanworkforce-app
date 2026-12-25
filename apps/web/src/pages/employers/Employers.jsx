@@ -4,7 +4,7 @@ import { supabase } from '../../lib/supabase'
 import { safeDelete, matchesEmailOrPhone } from '../../lib/utils'
 import { Plus, Search, Handshake, X, ChevronRight, AlertTriangle, RefreshCw, Trash2, Pencil } from 'lucide-react'
 import { COUNTRIES, INDUSTRIES } from '../../lib/employerOptions'
-import CountryPicker from './CountryPicker'
+import CountryPicker from '../../components/CountryPicker'
 import EmployerDemand from './EmployerDemand'
 import { ListSkeleton } from '../../components/Skeleton'
 
