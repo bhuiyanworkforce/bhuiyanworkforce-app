@@ -4,6 +4,7 @@ import { supabase } from '../../lib/supabase'
 import { safeDelete, matchesEmailOrPhone } from '../../lib/utils'
 import { Plus, Search, Handshake, X, ChevronRight, AlertTriangle, RefreshCw, Trash2, Pencil } from 'lucide-react'
 import { COUNTRIES, INDUSTRIES } from '../../lib/employerOptions'
+import CountryPicker from './CountryPicker'
 import EmployerDemand from './EmployerDemand'
 import { ListSkeleton } from '../../components/Skeleton'
 
@@ -98,8 +99,7 @@ function AddEmployerModal({ onClose, onSaved, employer = null }) {
           <div className="grid grid-cols-2 gap-3">
             <label className="flex flex-col gap-1">
               <span className="text-xs text-slate-500 font-semibold">Country</span>
-              <input list="employer-countries" value={form.country} onChange={e => set('country', e.target.value)} placeholder="Type to search" className={inputClass} />
-              <datalist id="employer-countries">{COUNTRIES.map(c => <option key={c} value={c} />)}</datalist>
+              <CountryPicker value={form.country} onChange={v => set('country', v)} className={inputClass} />
             </label>
             <label className="flex flex-col gap-1">
               <span className="text-xs text-slate-500 font-semibold">Industry</span>
