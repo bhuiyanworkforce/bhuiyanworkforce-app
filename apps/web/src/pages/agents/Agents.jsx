@@ -1,4 +1,5 @@
 import PropTypes from 'prop-types'
+import CountryPicker from '../../components/CountryPicker'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { safeDelete, matchesEmailOrPhone } from '../../lib/utils'
@@ -122,7 +123,7 @@ function AddAgentModal({ agent, onClose, onSaved }) {
           <div className="grid grid-cols-2 gap-3">
             <label className="flex flex-col gap-1">
               <span className="text-xs text-slate-500 font-semibold">Country</span>
-              <input value={form.country} onChange={e => set('country', e.target.value)} placeholder="e.g. Serbia" className={inputClass} />
+              <CountryPicker value={form.country} onChange={v => set('country', v)} className={inputClass} />
             </label>
             <label className="flex flex-col gap-1">
               <span className="text-xs text-slate-500 font-semibold">Corridor</span>
