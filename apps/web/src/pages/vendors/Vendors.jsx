@@ -5,6 +5,8 @@ import { safeDelete, matchesEmailOrPhone } from '../../lib/utils'
 import { Plus, Search, Building2, X, ChevronRight, AlertTriangle, RefreshCw, Trash2 } from 'lucide-react'
 import { Spinner, ListSkeleton } from '../../components/Skeleton'
 
+import VendorBills from './VendorBills'
+
 const VCATEGORIES = ['general','embassy','medical','travel','printing','bank','other']
 
 function AddVendorModal({ onClose, onSaved }) {
@@ -82,6 +84,7 @@ AddVendorModal.propTypes = {
 function VendorDetail({ vendor, onClose }) {
   const [expenses, setExpenses] = useState([])
   const [loading, setLoading] = useState(true)
+  const [paidCount, setPaidCount] = useState(0)
 
   // FIX: Escape key closes the modal (WCAG 2.1 SC 1.4.13)
   useEffect(() => {
@@ -95,7 +98,7 @@ function VendorDetail({ vendor, onClose }) {
       .then(({ data }) => { setExpenses(data || []) })
       .catch(err => { console.error('[VendorDetail] expenses load failed:', err) })
       .finally(() => { setLoading(false) })
-  }, [vendor.id])
+  }, [vendor.id, paidCount])
 
   const total = expenses.reduce((s, e) => s + Number.parseFloat(e.amount || 0), 0)
 
@@ -134,6 +137,7 @@ function VendorDetail({ vendor, onClose }) {
             </div>
           )}
         </div>
+        <VendorBills vendorId={vendor.id} onPaid={() => setPaidCount(n => n + 1)} />
         <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-800">
             <h3 className="text-sm font-bold text-slate-300">Expense History</h3>
