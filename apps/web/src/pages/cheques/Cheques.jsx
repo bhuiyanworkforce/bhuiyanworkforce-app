@@ -12,7 +12,9 @@ const STATUS_COLOR = { pending:'bg-amber-500/15 text-amber-400', cleared:'bg-eme
 const TYPE_COLOR   = { receivable:'bg-blue-500/15 text-blue-400', payable:'bg-rose-500/15 text-rose-400' }
 
 function AddChequeModal({ onClose, onSaved }) {
-  const [form, setForm] = useState({ cheque_no:'', type:'receivable', party_name:'', bank_name:'', amount:'', issue_date:'', due_date: new Date().toISOString().slice(0,10), notes:'', reason_category:'invoice', reason:'', invoice_id:'', linked_id:'' })
+  const [form, setForm] = useState({ cheque_no:'', type:'receivable', party_name:'', bank_name:'', amount:'', issue_date:'', due_date: new Date().toISOString().slice(0,10), notes:'', reason_category:'invoice', reason:'', invoice_id:'', linked_id:'', vendor_id:'', bill_id:'' })
+  const [vendors, setVendors] = useState([])
+  const [bills, setBills] = useState([])
   const [invoices, setInvoices] = useState([])
   const [targets, setTargets] = useState([])   // what a payable cheque will settle
   const [saving, setSaving] = useState(false)
@@ -35,6 +37,16 @@ function AddChequeModal({ onClose, onSaved }) {
       .in('status', ['unpaid', 'partial']).order('issued_at', { ascending: false })
       .then(({ data }) => setInvoices(data || []))
   }, [])
+
+  useEffect(() => {
+    supabase.from('vendors').select('id, name').order('name').then(({ data }) => setVendors(data || []))
+    supabase.from('vendor_bill_balances').select('id, vendor_id, description, due').gt('due', 0)
+      .then(({ data }) => setBills(data || []))
+  }, [])
+
+  // Vendor cheques: rent, fees, medical, travel and the like
+  const isVendorCheque = form.type === 'payable' && !linkType
+  const vendorRequired = isVendorCheque && ['embassy_fee', 'medical', 'travel'].includes(form.reason_category)
 
   // Pending items a payable cheque can settle
   useEffect(() => {
@@ -68,12 +80,15 @@ function AddChequeModal({ onClose, onSaved }) {
     if (!form.reason.trim()) { setError('Say why this cheque is being ' + (form.type === 'payable' ? 'issued' : 'received')); return }
     if (linkType === 'invoice' && !form.invoice_id) { setError('Choose the invoice this cheque pays'); return }
     if (linkType && linkType !== 'invoice' && !form.linked_id) { setError('Choose what this cheque pays'); return }
+    if (vendorRequired && !form.vendor_id) { setError('Choose the vendor this cheque pays'); return }
     setSaving(true)
     const { error: err } = await supabase.from('cheques').insert({
       cheque_no: form.cheque_no, type: form.type, party_name: form.party_name,
       amount: Number.parseFloat(form.amount), due_date: form.due_date,
       issue_date: form.issue_date||null, notes: form.notes||null, bank_name: form.bank_name||null,
       reason_category: form.reason_category, reason: form.reason.trim(),
+      vendor_id: isVendorCheque ? form.vendor_id || null : null,
+      bill_id: isVendorCheque ? form.bill_id || null : null,
       invoice_id: linkType === 'invoice' ? form.invoice_id : null,
       linked_type: linkType && linkType !== 'invoice' ? linkType : null,
       linked_id: linkType && linkType !== 'invoice' ? form.linked_id : null,
@@ -111,7 +126,7 @@ function AddChequeModal({ onClose, onSaved }) {
           </div>
           <label className="flex flex-col gap-1">
             <span className="text-xs text-slate-500 font-semibold">Why is this cheque {form.type === 'payable' ? 'being issued' : 'coming in'}? *</span>
-            <select value={form.reason_category} onChange={e=>setForm(p=>({...p, reason_category:e.target.value, invoice_id:'', linked_id:''}))} className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-indigo-500">
+            <select value={form.reason_category} onChange={e=>setForm(p=>({...p, reason_category:e.target.value, invoice_id:'', linked_id:'', bill_id:''}))} className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-indigo-500">
               {reasons.map(r=><option key={r.key} value={r.key}>{r.label}</option>)}
             </select>
           </label>
@@ -130,6 +145,24 @@ function AddChequeModal({ onClose, onSaved }) {
               <select value={form.linked_id} onChange={e=>pickTarget(e.target.value)} className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-indigo-500">
                 <option value="">{targets.length ? 'Select' : 'Nothing pending to pay'}</option>
                 {targets.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}
+              </select>
+            </label>
+          )}
+          {isVendorCheque && (
+            <label className="flex flex-col gap-1">
+              <span className="text-xs text-slate-500 font-semibold">{vendorRequired ? 'Vendor *' : 'Vendor (optional)'}</span>
+              <select value={form.vendor_id} onChange={e=>setForm(p=>({...p, vendor_id:e.target.value, bill_id:''}))} className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-indigo-500">
+                <option value="">{vendors.length ? 'Select a vendor' : 'Add one on the Vendors page first'}</option>
+                {vendors.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}
+              </select>
+            </label>
+          )}
+          {isVendorCheque && bills.some(b => b.vendor_id === form.vendor_id) && (
+            <label className="flex flex-col gap-1">
+              <span className="text-xs text-slate-500 font-semibold">Pays which bill?</span>
+              <select value={form.bill_id} onChange={e=>{ const b = bills.find(x => x.id === e.target.value); setForm(p=>({...p, bill_id:e.target.value, amount: b ? String(b.due) : p.amount, party_name: p.party_name || vendors.find(v => v.id === p.vendor_id)?.name || ''})) }} className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-indigo-500">
+                <option value="">Not against a bill</option>
+                {bills.filter(b => b.vendor_id === form.vendor_id).map(b=><option key={b.id} value={b.id}>{b.description} · ৳{Number(b.due).toLocaleString()} due</option>)}
               </select>
             </label>
           )}
