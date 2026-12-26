@@ -16,7 +16,8 @@ export default function HolidaysModal({ onClose, callApi }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
-  const [country, setCountry] = useState('@islamic')
+  const [selected, setSelected] = useState([])
+  const [query, setQuery] = useState('')
   const [name, setName] = useState('')
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
@@ -49,12 +50,15 @@ export default function HolidaysModal({ onClose, callApi }) {
     if (busy) return
     setError('')
     setMessage('')
+    if (selected.length === 0) { setError('Pick at least one country'); return }
     if (!startDate) { setError('Pick the first day of the holiday'); return }
     setBusy(true)
     try {
-      const r = await callApi('/holidays-add', { country, name, start_date: startDate, end_date: endDate || startDate })
-      setMessage(`Added ${r.added} day${r.added === 1 ? '' : 's'}. Emails already scheduled on those days move to later days within the hour.`)
-      setName(''); setStartDate(''); setEndDate('')
+      const r = await callApi('/holidays-add', { countries: selected, name, start_date: startDate, end_date: endDate || startDate })
+      const days = r.days ?? r.added
+      const places = r.countries ?? 1
+      setMessage(`Added ${days} day${days === 1 ? '' : 's'} for ${places} selection${places === 1 ? '' : 's'}. Emails already scheduled on those days move to later days within the hour.`)
+      setName(''); setStartDate(''); setEndDate(''); setSelected([]); setQuery('')
       await load()
     } catch (err) {
       setError(err.message)
@@ -79,6 +83,8 @@ export default function HolidaysModal({ onClose, callApi }) {
   }
 
   const label = c => (c === group ? 'All Islamic countries' : titleCase(c))
+  const toggle = c => setSelected(prev => (prev.includes(c) ? prev.filter(x => x !== c) : [...prev, c]))
+  const matches = [group, ...countries].filter(c => label(c).toLowerCase().includes(query.trim().toLowerCase()))
 
   return (
     <div className="fixed inset-0 z-50 bg-black/70 flex items-end justify-center">
@@ -96,15 +102,30 @@ export default function HolidaysModal({ onClose, callApi }) {
           {message && <p className="text-emerald-400 text-sm bg-emerald-500/10 px-4 py-2 rounded-xl">{message}</p>}
 
           <form onSubmit={handleAdd} className="flex flex-col gap-3">
-            <label className="flex flex-col gap-1 text-xs text-slate-400">
-              Country
-              <select value={country} onChange={e => setCountry(e.target.value)} className={inputClass}>
-                <option value={group}>All Islamic countries</option>
-                {countries.map(c => <option key={c} value={c}>{titleCase(c)}</option>)}
-              </select>
-            </label>
-            {country === group && groupCountries.length > 0 && (
-              <p className="text-slate-500 text-xs">Applies to: {groupCountries.map(titleCase).join(', ')}.</p>
+            <fieldset className="flex flex-col gap-2">
+              <legend className="text-xs text-slate-400 mb-1">Countries ({selected.length} selected)</legend>
+              {selected.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {selected.map(c => (
+                    <button type="button" key={c} onClick={() => toggle(c)} aria-label={`Remove ${label(c)}`} className="flex items-center gap-1 bg-indigo-500/15 text-indigo-300 rounded-full px-3 py-1.5 text-xs font-bold">
+                      {label(c)} <X size={12} />
+                    </button>
+                  ))}
+                </div>
+              )}
+              <input value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') e.preventDefault() }} placeholder="Type to search" aria-label="Search countries" autoComplete="off" className={inputClass} />
+              <div className="max-h-48 overflow-y-auto bg-slate-900 border border-slate-800 rounded-xl">
+                {matches.map(c => (
+                  <label key={c} className="flex items-center gap-3 px-3 py-2.5 text-sm text-slate-100 border-b border-slate-800">
+                    <input type="checkbox" checked={selected.includes(c)} onChange={() => toggle(c)} />
+                    {label(c)}
+                  </label>
+                ))}
+                {matches.length === 0 && <p className="px-3 py-2.5 text-sm text-slate-500">No country found</p>}
+              </div>
+            </fieldset>
+            {selected.includes(group) && groupCountries.length > 0 && (
+              <p className="text-slate-500 text-xs">All Islamic countries means: {groupCountries.map(titleCase).join(', ')}.</p>
             )}
             <label className="flex flex-col gap-1 text-xs text-slate-400">
               Name (optional)
