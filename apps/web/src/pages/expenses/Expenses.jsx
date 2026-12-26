@@ -7,6 +7,8 @@ import VoucherButton from '../../components/VoucherButton'
 import { ListSkeleton } from '../../components/Skeleton'
 
 const PAGE_SIZE = 25
+// Expenses in these categories must name a vendor, so vendor totals stay complete.
+const VENDOR_REQUIRED = ['embassy_fee', 'medical', 'travel']
 
 function AddExpenseModal({ onClose, onSaved }) {
   const [form, setForm] = useState({ date: new Date().toISOString().slice(0,10), category:'other', payee_name:'', description:'', amount:'', payment_method:'cash', reference_no:'', vendor_id:'' })
@@ -14,6 +16,7 @@ function AddExpenseModal({ onClose, onSaved }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const set = (k,v) => setForm(p=>({...p,[k]:v}))
+  const vendorRequired = VENDOR_REQUIRED.includes(form.category)
 
   // FIX: Escape key closes the modal (WCAG 2.1 SC 1.4.13)
   useEffect(() => {
@@ -28,6 +31,7 @@ function AddExpenseModal({ onClose, onSaved }) {
 
   async function handleSave() {
     if (!form.description || !form.amount) { setError('Description and amount required'); return }
+    if (vendorRequired && !form.vendor_id) { setError('Choose a vendor. If it is not listed, add it on the Vendors page first.'); return }
     setSaving(true)
     const { error: err } = await supabase.from('expenses').insert({ ...form, amount: Number.parseFloat(form.amount), vendor_id: form.vendor_id||null, reference_no: form.reference_no||null, payee_name: form.payee_name||null })
     if (err) { setError(err.message); setSaving(false); return }
@@ -83,11 +87,11 @@ function AddExpenseModal({ onClose, onSaved }) {
               <input value={form.reference_no} onChange={e=>set('reference_no',e.target.value)} placeholder="Optional" className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-slate-100 placeholder-slate-600 focus:outline-none focus:border-indigo-500" />
             </label>
           </div>
-          {vendors.length > 0 && (
+          {(vendors.length > 0 || vendorRequired) && (
             <label className="flex flex-col gap-1">
-              <span className="text-xs text-slate-500 font-semibold">Vendor (optional)</span>
+              <span className="text-xs text-slate-500 font-semibold">{vendorRequired ? 'Vendor *' : 'Vendor (optional)'}</span>
               <select value={form.vendor_id} onChange={e=>set('vendor_id',e.target.value)} className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-indigo-500">
-                <option value="">— No vendor —</option>
+                <option value="">{vendorRequired ? 'Select a vendor' : '— No vendor —'}</option>
                 {vendors.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}
               </select>
             </label>
