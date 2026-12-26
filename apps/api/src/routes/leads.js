@@ -355,16 +355,24 @@ export async function runInboxCheck(env) {
   if (!boxesRead) return { error: lastErr?.message ?? 'Could not read the mailbox', status: 502 }
 
   // Skip messages already logged. The Zoho message id is kept in brackets at the end of the summary.
-  const leadIds = leads.map(l => l.id)
-  const { data: logged, error: loggedErr } = await supabase
-    .from('employer_lead_activities')
-    .select('lead_id, summary')
-    .in('lead_id', leadIds)
-    .in('kind', ['reply', 'note'])
-  if (loggedErr) return { error: loggedErr.message, status: 500 }
+  // Read this page by page: a single query returns at most 1000 rows without saying so, and any note
+  // left out was logged again on the next run. A note is always written after its message arrived, so
+  // only notes newer than the oldest fetched message are needed.
+  const receivedTimes = messages.map(m => Number(m.receivedTime ?? m.receivedtime)).filter(t => Number.isFinite(t) && t > 0)
+  const logsFrom = new Date((receivedTimes.length ? receivedTimes.reduce((a, b) => Math.min(a, b)) : since) - 60 * 60 * 1000).toISOString()
+  let logged
+  try {
+    logged = await fetchAll((from, to) => supabase
+      .from('employer_lead_activities')
+      .select('lead_id, summary')
+      .in('kind', ['reply', 'note'])
+      .like('summary', '%]')
+      .gte('created_at', logsFrom)
+      .order('id').range(from, to))
+  } catch (e) { return { error: e.message, status: 500 } }
   const seen = new Set()
   const seenBounceIds = new Set()
-  for (const row of logged ?? []) {
+  for (const row of logged) {
     const m = /\[(\d+)\]$/.exec(row.summary ?? '')
     if (m) { seen.add(`${row.lead_id}|${m[1]}`); seenBounceIds.add(m[1]) }
   }
@@ -1052,8 +1060,15 @@ const FREE_MAIL = new Set([
 ])
 const FREE_MAIL_PREFIXES = ['yahoo.', 'hotmail.', 'outlook.', 'live.', 'gmx.', 'rocketmail.', 'ymail.']
 
+// Mailboxes handed out by internet providers. The domain has a mail server, but it says nothing about the company.
+const ISP_MAIL = new Set([
+  'eim.ae', 'emirates.net.ae', 't-com.me', 't.mk', 't-home.mk', 'otenet.gr', 'seychelles.net', 'connect.com.fj',
+])
+// Inboxes that do not handle hiring.
+const NON_HIRING_INBOX = /^(reservations?|reception|booking|accounting|racunovodstvo|sales|marketing)([._-]|@)/
+
 function isFreeMail(domain) {
-  return FREE_MAIL.has(domain) || FREE_MAIL_PREFIXES.some(p => domain.startsWith(p))
+  return FREE_MAIL.has(domain) || ISP_MAIL.has(domain) || FREE_MAIL_PREFIXES.some(p => domain.startsWith(p))
 }
 
 // Strict check: the domain must publish a real MX record (a mail server).
@@ -1150,7 +1165,9 @@ app.post('/auto-vet', async (c) => {
 
   for (const { lead, domain } of parsed) {
     if (!domain) { flagged.push({ id: lead.id, company_name: lead.company_name, reason: 'no valid email, use WhatsApp or add one' }); continue }
-    if (isFreeMail(domain)) { flagged.push({ id: lead.id, company_name: lead.company_name, reason: `free-mail address (${domain}), check it yourself` }); continue }
+    if (isFreeMail(domain)) { flagged.push({ id: lead.id, company_name: lead.company_name, reason: `free-mail or internet-provider address (${domain}), check it yourself` }); continue }
+    const address = String(lead.contact_email).trim().toLowerCase()
+    if (NON_HIRING_INBOX.test(address)) { flagged.push({ id: lead.id, company_name: lead.company_name, reason: `${address.split('@')[0]} inbox, find a hiring contact` }); continue }
     const ok = results.get(domain)
     if (ok === null) { unchecked += 1; continue }
     if (ok === false) { flagged.push({ id: lead.id, company_name: lead.company_name, reason: NO_MX_REASON(domain) }); continue }
