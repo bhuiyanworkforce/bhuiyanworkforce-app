@@ -239,10 +239,9 @@ function leadMailbox(lead) {
 async function loadBlocked(supabase) {
   let rows = []
   try {
-    const { data, error } = await supabase.from('country_holidays').select('country, holiday_date').limit(2000)
-    if (error) console.error('[leads] holiday list failed, using built-in holidays only:', error.message)
-    else rows = data ?? []
-  } catch (e) { console.error('[leads] holiday list failed:', e?.message ?? e) }
+    // Page by page: one query returns at most 1000 rows, and a missed holiday means an email sent on it.
+    rows = await fetchAll((from, to) => supabase.from('country_holidays').select('country, holiday_date').order('id').range(from, to))
+  } catch (e) { console.error('[leads] holiday list failed, using built-in holidays only:', e?.message ?? e) }
   return buildBlocked(rows)
 }
 
@@ -1851,12 +1850,15 @@ app.post('/holidays-list', async (c) => {
   const auth = await getOwner(c)
   if (auth.error) return c.json({ error: auth.error }, auth.status)
   const from = new Date(Date.now() - 30 * DAY_MS).toISOString().slice(0, 10)
-  const { data, error } = await getSupabase(c.env).from('country_holidays')
-    .select('id, country, holiday_date, name').gte('holiday_date', from)
-    .order('holiday_date', { ascending: true }).order('country').limit(500)
-  if (error) return c.json({ error: error.message }, 500)
+  const supabase = getSupabase(c.env)
+  let data
+  try {
+    data = await fetchAll((first, last) => supabase.from('country_holidays')
+      .select('id, country, holiday_date, name').gte('holiday_date', from)
+      .order('holiday_date', { ascending: true }).order('country').range(first, last))
+  } catch (e) { return c.json({ error: e.message }, 500) }
   return c.json({
-    rows: data ?? [], countries: knownCountryNames(),
+    rows: data, countries: knownCountryNames(),
     islamic_group: ISLAMIC_GROUP, islamic_countries: ISLAMIC_COUNTRIES,
   })
 })
@@ -1867,10 +1869,17 @@ app.post('/holidays-add', async (c) => {
   let body
   try { body = await c.req.json() } catch { return c.json({ error: 'Invalid JSON body' }, 400) }
 
-  const raw = String(body?.country ?? '').trim()
-  const group = raw === ISLAMIC_GROUP
-  const country = group ? ISLAMIC_GROUP : canonicalCountry(raw)
-  if (!group && !knownCountryNames().includes(country)) return c.json({ error: 'Pick a country from the list' }, 400)
+  // `countries` is a list; `country` (one name) is still accepted from a page that has not reloaded.
+  const picked = Array.isArray(body?.countries) ? body.countries : [body?.country]
+  const known = new Set(knownCountryNames())
+  const countries = new Set()
+  for (const value of picked) {
+    const raw = String(value ?? '').trim()
+    const country = raw === ISLAMIC_GROUP ? ISLAMIC_GROUP : canonicalCountry(raw)
+    if (country !== ISLAMIC_GROUP && !known.has(country)) return c.json({ error: raw ? `Unknown country: ${raw}` : 'Pick at least one country' }, 400)
+    countries.add(country)
+  }
+  if (!countries.size) return c.json({ error: 'Pick at least one country' }, 400)
 
   const startMs = dateOk(String(body?.start_date ?? ''))
   const endMs = body?.end_date ? dateOk(String(body.end_date)) : startMs
@@ -1880,12 +1889,12 @@ app.post('/holidays-add', async (c) => {
   if (days > HOLIDAY_MAX_DAYS) return c.json({ error: `A holiday can last at most ${HOLIDAY_MAX_DAYS} days. Add longer ones in two parts.` }, 400)
   const name = String(body?.name ?? '').trim().slice(0, 100) || null
 
-  const rows = Array.from({ length: days }, (_, i) => ({
+  const rows = [...countries].flatMap(country => Array.from({ length: days }, (_, i) => ({
     country, holiday_date: new Date(startMs + i * DAY_MS).toISOString().slice(0, 10), name, created_by: auth.profile.id,
-  }))
+  })))
   const { error } = await getSupabase(c.env).from('country_holidays').upsert(rows, { onConflict: 'country,holiday_date' })
   if (error) return c.json({ error: error.message }, 500)
-  return c.json({ success: true, added: rows.length })
+  return c.json({ success: true, added: rows.length, days, countries: countries.size })
 })
 
 app.post('/holidays-remove', async (c) => {
