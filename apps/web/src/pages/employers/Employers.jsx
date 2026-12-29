@@ -17,11 +17,22 @@ const STATUS_STYLE = {
   inactive:    { text: 'text-red-400',     bg: 'bg-red-500/15' },
 }
 
+// Who brought the employer: '' (not set), 'owner', or an agent id.
+function sourceKey(e) {
+  if (e?.owner_direct) return 'owner'
+  return e?.agent_id || ''
+}
+
+function sourceLabel(e) {
+  if (e.owner_direct) return 'Owner (direct)'
+  return e.agents?.name ? `Agent: ${e.agents.name}` : 'Source not set'
+}
+
 function emptyForm() {
   return {
     company_name: '', country: '', industry: '',
     contact_name: '', contact_phone: '', contact_email: '',
-    contract_status: 'prospect', notes: '',
+    contract_status: 'prospect', notes: '', source: '',
   }
 }
 
@@ -37,9 +48,11 @@ function AddEmployerModal({ onClose, onSaved, employer = null }) {
     contact_email:   employer.contact_email   || '',
     contract_status: employer.contract_status || 'prospect',
     notes:           employer.notes           || '',
+    source:          sourceKey(employer),
   } : emptyForm())
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [agents, setAgents] = useState([])
   const set = (k, v) => setForm(p => ({ ...p, [k]: v }))
   const inputClass = "bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-slate-100 placeholder-slate-600 focus:outline-none focus:border-indigo-500"
 
@@ -49,9 +62,18 @@ function AddEmployerModal({ onClose, onSaved, employer = null }) {
     return () => document.removeEventListener('keydown', handleKey)
   }, [onClose])
 
+  useEffect(() => {
+    supabase.from('agents').select('id, name').order('name')
+      .then(({ data, error: err }) => {
+        if (err) setError('Could not load agents. Close and try again.')
+        setAgents(data || [])
+      })
+  }, [])
+
   async function handleSave() {
     if (!form.company_name.trim()) { setError('Company name is required'); return }
     if (form.country && form.country !== employer?.country && !COUNTRIES.includes(form.country)) { setError('Pick a country from the list'); return }
+    if (!isEdit && !form.source) { setError('Choose who brought this employer'); return }
     setSaving(true)
     const { data: { session } } = await supabase.auth.getSession()
     const user = session?.user
@@ -60,12 +82,17 @@ function AddEmployerModal({ onClose, onSaved, employer = null }) {
       setSaving(false)
       return
     }
+    const { source, ...fields } = form
+    const link = {
+      owner_direct: source === 'owner',
+      agent_id: source && source !== 'owner' ? source : null,
+    }
     if (isEdit) {
       const { data: updated, error: err } = await supabase
         .from('employers')
-        .update({ ...form, company_name: form.company_name.trim(), notes: form.notes || null })
+        .update({ ...fields, ...link, company_name: form.company_name.trim(), notes: form.notes || null })
         .eq('id', employer.id)
-        .select()
+        .select('*, agents(name)')
         .maybeSingle()
       if (err) { setError(err.message); setSaving(false); return }
       if (!updated) { setError('Could not save changes. You may not have permission.'); setSaving(false); return }
@@ -73,7 +100,8 @@ function AddEmployerModal({ onClose, onSaved, employer = null }) {
       return
     }
     const { error: err } = await supabase.from('employers').insert({
-      ...form,
+      ...fields,
+      ...link,
       notes: form.notes || null,
       created_by: user.id,
     })
@@ -125,6 +153,15 @@ function AddEmployerModal({ onClose, onSaved, employer = null }) {
           <label className="flex flex-col gap-1">
             <span className="text-xs text-slate-500 font-semibold">Contact email</span>
             <input value={form.contact_email} onChange={e => set('contact_email', e.target.value)} className={inputClass} />
+          </label>
+
+          <label className="flex flex-col gap-1">
+            <span className="text-xs text-slate-500 font-semibold">Brought by {isEdit ? '' : '*'}</span>
+            <select value={form.source} onChange={e => set('source', e.target.value)} className={inputClass}>
+              <option value="">— Select —</option>
+              <option value="owner">Owner (came directly)</option>
+              {agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
           </label>
 
           <label className="flex flex-col gap-1">
@@ -188,6 +225,7 @@ function EmployerDetail({ employer, onClose, onEdit }) {
             { label: 'Industry', value: employer.industry || '—' },
             { label: 'Country', value: employer.country || '—' },
             { label: 'Status', value: employer.contract_status || '—' },
+            { label: 'Brought by', value: sourceLabel(employer) },
           ].map(f => (
             <div key={f.label}>
               <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-0.5">{f.label}</p>
@@ -220,6 +258,8 @@ EmployerDetail.propTypes = {
     contact_email: PropTypes.string,
     contract_status: PropTypes.string,
     notes: PropTypes.string,
+    owner_direct: PropTypes.bool,
+    agents: PropTypes.shape({ name: PropTypes.string }),
   }).isRequired,
   onClose: PropTypes.func.isRequired,
   onEdit: PropTypes.func.isRequired,
@@ -241,7 +281,7 @@ export default function Employers() {
   async function fetchEmployers() {
     setError(null)
     try {
-      const { data, error: err } = await supabase.from('employers').select('*').order('created_at', { ascending: false })
+      const { data, error: err } = await supabase.from('employers').select('*, agents(name)').order('created_at', { ascending: false })
       if (err) throw err
       setEmployers(data || [])
     } catch {
@@ -320,6 +360,7 @@ export default function Employers() {
                       <div className="flex-1 min-w-0">
                         <p className="text-slate-200 text-sm font-semibold truncate">{e.company_name}</p>
                         <p className="text-slate-500 text-xs">{[e.country, e.industry].filter(Boolean).join(' · ') || 'No details set'}</p>
+                        <p className="text-slate-500 text-xs truncate">{sourceLabel(e)}</p>
                       </div>
                       <span className={`text-xs font-bold px-2 py-1 rounded-full capitalize flex-none ${style.bg} ${style.text}`}>{e.contract_status}</span>
                       <ChevronRight size={16} className="text-slate-600 flex-none" />
