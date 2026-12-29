@@ -1,4 +1,6 @@
 import PropTypes from 'prop-types'
+import AgentMoney from './AgentMoney'
+import { agentScore, taka, todayInDhaka } from '../../lib/agentStats'
 import CountryPicker from '../../components/CountryPicker'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
@@ -272,6 +274,8 @@ function AgentDetail({ agent, onClose, onEdit }) {
           )}
         </div>
 
+        <AgentMoney agent={agent} />
+
         {agent.notes && (
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
             <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1">Notes</p>
@@ -304,6 +308,7 @@ AgentDetail.propTypes = {
 
 export default function Agents() {
   const [agents, setAgents] = useState([])
+  const [overdue, setOverdue] = useState({})
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [refreshing, setRefreshing] = useState(false)
@@ -322,6 +327,12 @@ export default function Agents() {
       const { data, error: err } = await supabase.from('agents').select('*').order('created_at', { ascending: false })
       if (err) throw err
       setAgents(data || [])
+      // Overdue commission per agent, for the list. A failure only hides the label.
+      const { data: rows } = await supabase.from('agent_commissions').select('agent_id, amount, due_date, agent_payouts(amount)')
+      const byAgent = {}
+      const today = todayInDhaka()
+      for (const c of rows || []) byAgent[c.agent_id] = (byAgent[c.agent_id] || 0) + agentScore([], [], [c], today).overdue
+      setOverdue(byAgent)
     } catch {
       setError('Failed to load agents. Tap refresh to try again.')
     } finally {
@@ -416,6 +427,7 @@ export default function Agents() {
                       <div className="flex-1 min-w-0">
                         <p className="text-slate-200 text-sm font-semibold truncate">{a.name}</p>
                         <p className="text-slate-500 text-xs">{[a.country, a.corridor].filter(Boolean).join(' · ') || 'No location set'}</p>
+                        {overdue[a.id] > 0 && <p className="text-red-400 text-xs font-semibold">{taka(overdue[a.id])} overdue</p>}
                       </div>
                       <span className={`text-xs font-bold px-2 py-1 rounded-full flex-none ${style.bg} ${style.text}`}>{a.risk.level.toUpperCase()}</span>
                       <ChevronRight size={16} className="text-slate-600 flex-none" />
@@ -439,7 +451,7 @@ export default function Agents() {
       )}
 
       {showAdd && <AddAgentModal onClose={() => setShowAdd(false)} onSaved={() => { setShowAdd(false); fetchAgents() }} />}
-      {selected && <AgentDetail agent={selected} onClose={() => setSelected(null)} onEdit={a => { setSelected(null); setEditing(a) }} />}
+      {selected && <AgentDetail agent={selected} onClose={() => { setSelected(null); fetchAgents() }} onEdit={a => { setSelected(null); setEditing(a) }} />}
       {editing && (
         <AddAgentModal agent={editing} onClose={() => setEditing(null)}
           onSaved={saved => { setEditing(null); setSelected(saved || null); fetchAgents() }} />
