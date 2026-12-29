@@ -93,7 +93,7 @@ export default function AuditLog() {
     fetchLogs(0, filterTable, a)
   }
 
-  const tables = ['all', 'users', 'sub_agents', 'employees', 'candidates', 'passports', 'invoices', 'payments', 'expenses', 'employee_payroll', 'payroll', 'sub_agent_payouts', 'refunds', 'cheques', 'vendors']
+  const tables = ['all', 'users', 'sub_agents', 'employees', 'candidates', 'passports', 'invoices', 'payments', 'expenses', 'employee_payroll', 'payroll', 'sub_agent_payouts', 'agents', 'employers', 'agent_commissions', 'agent_payouts', 'refunds', 'cheques', 'vendors']
   const actionColor = {
     INSERT: 'bg-emerald-500/15 text-emerald-400',
     UPDATE: 'bg-indigo-500/15 text-indigo-400',
