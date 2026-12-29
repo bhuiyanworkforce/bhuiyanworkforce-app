@@ -1949,6 +1949,7 @@ app.post('/:id/convert', async (c) => {
       contact_phone: lead.contact_phone,
       contact_email: lead.contact_email,
       contract_status: lead.stage === 'negotiating' ? 'negotiating' : 'prospect',
+      owner_direct: true,
       notes: noteParts.length ? noteParts.join('\n') : null,
       created_by: auth.profile.id,
     })
