@@ -6,18 +6,20 @@ import { X } from 'lucide-react'
 
 export default function EditCandidateModal({ candidate, onClose, onSaved }) {
   const { profile } = useAuth()
-  // Website candidates are assigned to the owner. Only the owner can give them
+  // Owner-assigned candidates: only the owner can give them
   // to a sub agent; the database enforces this too.
   const isOwner = profile?.role === 'owner'
   const ownerAssigned = !!candidate.owner_assigned
   const subAgentLocked = ownerAssigned && !isOwner
+  const fromWebsite = candidate.source === 'website'
+  const initialChoice = candidate.sub_agent_id || (ownerAssigned ? 'owner' : '')
   const [form, setForm] = useState({
     full_name:     candidate.full_name     || '',
     phone:         candidate.phone         || '',
     nationality:   candidate.nationality   || 'Bangladeshi',
     address:       candidate.address       || '',
     date_of_birth: candidate.date_of_birth || '',
-    sub_agent_id:      candidate.sub_agent_id      || '',
+    sub_agent_id:      initialChoice,
     job_category_id:   candidate.job_category_id   || '',
   })
   const [agents, setAgents]   = useState([])
@@ -78,20 +80,33 @@ export default function EditCandidateModal({ candidate, onClose, onSaved }) {
       }
     }
 
-    const subAgentChanged = (newSubAgent || '') !== (candidate.sub_agent_id || '')
-    if (subAgentChanged && !subAgentLocked) {
-      const { error: err } = await supabase.rpc('assign_candidate_sub_agent', {
-        p_candidate_id: candidate.id,
-        p_sub_agent_id: newSubAgent || null,
-      })
-      if (err) { setError(err.message); setSaving(false); return }
+    let savedSubAgent = candidate.sub_agent_id || null
+    let savedOwnerAssigned = ownerAssigned
+    if (newSubAgent !== initialChoice && !subAgentLocked) {
+      savedSubAgent = newSubAgent === 'owner' ? null : newSubAgent || null
+      if (isOwner) {
+        // Website candidates stay locked to the owner even when a sub agent is set.
+        savedOwnerAssigned = newSubAgent === 'owner' || (fromWebsite && ownerAssigned)
+        const { data: rows, error: err } = await supabase
+          .from('candidates')
+          .update({ sub_agent_id: savedSubAgent, owner_assigned: savedOwnerAssigned })
+          .eq('id', candidate.id)
+          .select('id')
+        if (err || !rows?.length) { setError(err?.message || 'Could not change the sub agent.'); setSaving(false); return }
+      } else {
+        const { error: err } = await supabase.rpc('assign_candidate_sub_agent', {
+          p_candidate_id: candidate.id,
+          p_sub_agent_id: savedSubAgent,
+        })
+        if (err) { setError(err.message); setSaving(false); return }
+      }
     }
 
-    const savedSubAgent = subAgentLocked ? (candidate.sub_agent_id || null) : (newSubAgent || null)
     onSaved({
       ...candidate,
       ...payload,
       sub_agent_id: savedSubAgent,
+      owner_assigned: savedOwnerAssigned,
       sub_agents: savedSubAgent ? agents.find(a => a.id === savedSubAgent) || null : null,
     })
   }
@@ -171,14 +186,13 @@ export default function EditCandidateModal({ candidate, onClose, onSaved }) {
               disabled={subAgentLocked}
               className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-sm text-slate-100 focus:outline-none focus:border-emerald-500 disabled:opacity-60"
             >
-              <option value="">{ownerAssigned ? 'Owner (no sub agent)' : 'No sub agent'}</option>
+              {!(fromWebsite && ownerAssigned) && <option value="">No sub agent</option>}
+              {(isOwner || ownerAssigned) && <option value="owner">Owner</option>}
               {agents.map(a => <option key={a.id} value={a.id}>{a.full_name}</option>)}
             </select>
-            {ownerAssigned && (
+            {subAgentLocked && (
               <p className="text-amber-400 text-xs mt-1.5">
-                {subAgentLocked
-                  ? 'This candidate came from the website and is assigned to the owner. Only the owner can change this.'
-                  : 'Website candidate. Only the owner can change the sub agent.'}
+                This candidate is assigned to the owner. Only the owner can change this.
               </p>
             )}
           </div>
@@ -225,6 +239,7 @@ EditCandidateModal.propTypes = {
     date_of_birth: PropTypes.string,
     sub_agent_id:      PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
     owner_assigned:    PropTypes.bool,
+    source:            PropTypes.string,
   }).isRequired,
   onClose: PropTypes.func.isRequired,
   onSaved: PropTypes.func.isRequired,

@@ -2,8 +2,11 @@ import PropTypes from 'prop-types'
 import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
 import Modal from '../../components/Modal'
+import { useAuth } from '../../hooks/useAuth'
 
 export default function AddCandidateModal({ open, onClose, onSaved }) {
+  const { profile } = useAuth()
+  const isOwner = profile?.role === 'owner'
   const [agents, setAgents] = useState([])
   const [categories, setCategories] = useState([])
   const [form, setForm] = useState({
@@ -37,7 +40,8 @@ export default function AddCandidateModal({ open, onClose, onSaved }) {
       full_name: form.full_name, phone: form.phone,
       nationality: form.nationality, address: form.address,
       date_of_birth: form.date_of_birth || null,
-      sub_agent_id: form.sub_agent_id || null,
+      sub_agent_id: form.sub_agent_id === 'owner' ? null : form.sub_agent_id || null,
+      owner_assigned: form.sub_agent_id === 'owner',
       job_category_id: form.job_category_id || null,
       created_by: user.id,
     })
@@ -153,6 +157,7 @@ export default function AddCandidateModal({ open, onClose, onSaved }) {
           <select id="candidate-field-sub_agent_id" value={form.sub_agent_id} onChange={e => setForm(f => ({ ...f, sub_agent_id: e.target.value }))}
             className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-sm text-slate-100 focus:outline-none focus:border-indigo-500">
             <option value="">No sub agent assigned</option>
+            {isOwner && <option value="owner">Owner</option>}
             {agents.map(a => <option key={a.id} value={a.id}>{a.full_name}</option>)}
           </select>
         </div>
