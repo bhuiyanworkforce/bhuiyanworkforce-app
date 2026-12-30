@@ -89,7 +89,7 @@ export default function VisaApplications() {
   return (
     <>
       <div className="flex flex-col gap-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap gap-3 items-center justify-between">
           <div>
             <h1 className="text-2xl font-extrabold text-slate-100">Visa</h1>
             <p className="text-slate-500 text-sm">{apps.length} applications</p>

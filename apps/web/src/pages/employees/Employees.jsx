@@ -322,7 +322,7 @@ export default function Employees() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap gap-3 items-center justify-between">
         <div>
           <h1 className="text-2xl font-extrabold text-slate-100">Employees</h1>
           <p className="text-slate-500 text-sm">{activeCount} active · {employees.length} total</p>

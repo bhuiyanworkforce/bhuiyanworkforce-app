@@ -102,7 +102,7 @@ export default function AuditLog() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap gap-3 items-center justify-between">
         <div>
           <h1 className="text-2xl font-extrabold text-slate-100">Audit Log</h1>
           <p className="text-slate-500 text-sm">{total > 0 ? `${total} entries` : 'Tap any entry to expand details'}</p>

@@ -155,12 +155,12 @@ export default function Candidates() {
   return (
     <>
       <div className="flex flex-col gap-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap gap-3 items-center justify-between">
           <div>
             <h1 className="text-2xl font-extrabold text-slate-100">Candidates</h1>
             <p className="text-slate-500 text-sm">{showArchived ? 'Archived' : `${totalCount} total`}</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button onClick={() => setShowArchived(v => !v)}
               className={`px-3 py-2 rounded-xl text-xs font-bold transition-colors ${showArchived ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' : 'bg-slate-800 text-slate-400'}`}>
               {showArchived ? 'Viewing Archived' : 'Archived'}

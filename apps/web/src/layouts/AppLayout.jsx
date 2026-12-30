@@ -48,6 +48,7 @@ const BOTTOM_NAV = [
   { to: 'passports', label: 'Passports', icon: Stamp },
   { to: 'candidates', label: 'Candidates', icon: Users },
   { to: 'visa', label: 'Visa', icon: FileText },
+  { to: 'accounts', label: 'Accounts', icon: Wallet },
 ];
 
 const navClass = (isActive) => `

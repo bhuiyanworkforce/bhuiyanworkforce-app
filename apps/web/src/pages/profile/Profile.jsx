@@ -162,7 +162,7 @@ export default function Profile() {
         </div>
       )}
 
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap gap-3 items-center justify-between">
         <div>
           <h1 className="text-2xl font-extrabold text-slate-100">Profile</h1>
           <p className="text-slate-500 text-sm mt-0.5">Manage your account settings</p>

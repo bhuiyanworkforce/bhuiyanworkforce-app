@@ -364,7 +364,7 @@ export default function Agents() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap gap-3 items-center justify-between">
         <div>
           <h1 className="text-2xl font-extrabold text-slate-100">Agents</h1>
           <p className="text-slate-500 text-sm">International intermediary partners · {agents.length} total</p>
