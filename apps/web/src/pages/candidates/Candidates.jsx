@@ -1,3 +1,4 @@
+import { fetchAll } from '../../lib/fetchAll'
 import Paged from '../../components/Paged'
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { useLocation } from 'react-router-dom'
@@ -19,7 +20,6 @@ import CandidateDetail from './CandidateDetail'
 import { ListSkeleton } from '../../components/Skeleton'
 import { categoryLabel } from '../../lib/jobCategory'
 
-const PAGE_SIZE = 20
 
 export { stageColor, stageLabel }
 
@@ -34,8 +34,6 @@ export default function Candidates() {
   const [loading, setLoading] = useState(true)
   const [, setSearching] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
-  const [offset, setOffset] = useState(0)
-  const [hasMore, setHasMore] = useState(true)
   const [search, setSearch] = useState('')
   const [filterStage, setFilterStage] = useState('all')
   const [showArchived, setShowArchived] = useState(false)
@@ -92,11 +90,12 @@ export default function Candidates() {
     setError(null)
 
     try {
+      const build = () => {
       let query = supabase
         .from('candidates')
         .select('*, job_categories(name, icon, color)')
         .order('created_at', { ascending: false })
-        .range(newOffset, newOffset + PAGE_SIZE - 1)
+        .order('id')
 
       // Archived candidates are hidden from the everyday list by default —
       // they're only reachable here by explicitly switching to the
@@ -111,19 +110,17 @@ export default function Candidates() {
         ...['full_name', 'specific_role', 'trade_category'].map(f => `${f}.ilike.%${term}%`),
         ...candidateContactClauses(term),
       ].join(','))
-      query = applyCandidateFilters(query, extra)
+      return applyCandidateFilters(query, extra)
+      }
 
-      const { data, error: err } = await query
+      const data = await fetchAll((a, b) => build().range(a, b))
       if (requestId !== latestRequest.current) return
-      if (err) throw err
       const results = await withSubAgentNames(data)
       if (requestId !== latestRequest.current) return
 
       if (newOffset === 0) setCandidates(results)
       else setCandidates(prev => [...prev, ...results])
 
-      setHasMore(results.length === PAGE_SIZE)
-      setOffset(newOffset)
     } catch {
       if (requestId !== latestRequest.current) return
       setError('Failed to load candidates. Tap refresh to try again.')
@@ -147,10 +144,6 @@ export default function Candidates() {
       fetchStageCounts(),
     ])
     setRefreshing(false)
-  }
-
-  async function loadMore() {
-    await fetchCandidates(search, filterStage, showArchived, filters, offset + PAGE_SIZE)
   }
 
   const totalCount = Object.values(stageCounts).reduce((a, b) => a + b, 0)
@@ -236,7 +229,7 @@ export default function Candidates() {
               </div>
             ) : (
               <>
-                <Paged items={candidates} resetKey={JSON.stringify([search, filterStage, showArchived, filters])} hasMore={hasMore} onMore={loadMore}>{pageRows => (
+                <Paged items={candidates} resetKey={JSON.stringify([search, filterStage, showArchived, filters])}>{pageRows => (
 <ul>
                   {pageRows.map((c, i) => (
                     <li key={c.id}

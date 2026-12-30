@@ -1,3 +1,4 @@
+import { fetchAll } from '../../lib/fetchAll'
 import Paged from '../../components/Paged'
 import { useEffect, useState, useCallback } from 'react'
 import { useLocation } from 'react-router-dom'
@@ -7,7 +8,6 @@ import CreateInvoiceModal from './CreateInvoiceModal'
 import InvoiceDetail from './InvoiceDetail'
 import { AccountsSkeleton } from '../../components/Skeleton'
 
-const PAGE_SIZE = 20
 
 const STATUS_COLOR = {
   unpaid: 'bg-red-500/15 text-red-400',
@@ -48,8 +48,6 @@ export default function Accounts() {
   const [totals, setTotals] = useState({ paid: 0, unpaid: 0 })
   const [filter, setFilter] = useState('all')
   const [search, setSearch] = useState('')
-  const [offset, setOffset] = useState(0)
-  const [hasMore, setHasMore] = useState(true)
   const [overdue, setOverdue] = useState([])
   const [overdueTotal, setOverdueTotal] = useState(0)
 
@@ -73,12 +71,13 @@ export default function Accounts() {
   // Status and overdue filters are applied inside the base() builder so they
   // work correctly for both branches.
   // ─────────────────────────────────────────────────────────────────────────────
-  async function fetchInvoicesBySearch(currentSearch, currentFilter, newOffset) {
-    function base() {
+  async function fetchInvoicesBySearch(currentSearch, currentFilter) {
+    function base(join = 'candidates') {
       let q = supabase
         .from('invoices')
-        .select('*, candidates(full_name)')
+        .select(`*, ${join}(full_name)`)
         .order('issued_at', { ascending: false })
+        .order('id')
 
       if (currentFilter === 'overdue') {
         const today = new Date().toISOString().split('T')[0]
@@ -93,17 +92,15 @@ export default function Accounts() {
 
     if (!term) {
       // No search — simple paginated query
-      const { data, error } = await base().range(newOffset, newOffset + PAGE_SIZE - 1)
-      if (error) throw error
-      return data || []
+      return fetchAll((a, b) => base().range(a, b))
     }
 
     // Escape PostgREST ilike special characters
     const safe = term.replace(/[%_\\]/g, '$&')
     // Two parallel queries: by invoice_no OR by candidate name
     const [byInvoiceNo, byCandidateName] = await Promise.all([
-      base().ilike('invoice_no', `%${safe}%`).limit(PAGE_SIZE),
-      base().ilike('candidates.full_name', `%${safe}%`).limit(PAGE_SIZE),
+      base().ilike('invoice_no', `%${safe}%`).limit(1000),
+      base('candidates!inner').ilike('candidates.full_name', `%${safe}%`).limit(1000),
     ])
 
     if (byInvoiceNo.error) throw byInvoiceNo.error
@@ -120,7 +117,7 @@ export default function Accounts() {
     }
 
     // Apply pagination on the merged result
-    return merged.slice(newOffset, newOffset + PAGE_SIZE)
+    return merged
   }
 
   const fetchInvoices = useCallback(async (newOffset = 0, currentSearch = search, currentFilter = filter) => {
@@ -129,7 +126,7 @@ export default function Accounts() {
     setError(null)
 
     try {
-      const results = await fetchInvoicesBySearch(currentSearch, currentFilter, newOffset)
+      const results = await fetchInvoicesBySearch(currentSearch, currentFilter)
 
       if (newOffset === 0) {
         setInvoices(results)
@@ -137,15 +134,14 @@ export default function Accounts() {
         setInvoices(prev => [...prev, ...results])
       }
 
-      setHasMore(results.length === PAGE_SIZE)
-      setOffset(newOffset)
 
       // Totals always reflect the FULL dataset (unfiltered) so the financial
       // summary at the top is always accurate regardless of active filters.
       if (newOffset === 0) {
-        const { data: allInv } = await supabase
+        const allInv = await fetchAll((a, b) => supabase
           .from('invoices')
           .select('total, status, due_date')
+          .order('id').range(a, b))
 
         const inv = allInv || []
         setTotals({
@@ -203,7 +199,7 @@ export default function Accounts() {
         <div className="flex flex-wrap gap-3 items-center justify-between">
           <div>
             <h1 className="text-2xl font-extrabold text-slate-100">Accounts</h1>
-            <p className="text-slate-500 text-sm">{invoices.length}{hasMore ? '+' : ''} invoices</p>
+            <p className="text-slate-500 text-sm">{invoices.length} invoices</p>
           </div>
           <div className="flex items-center gap-2">
             <button onClick={handleRefresh} disabled={refreshing}
@@ -281,7 +277,7 @@ export default function Accounts() {
               </div>
             ) : (
               <>
-                <Paged items={invoices} resetKey={JSON.stringify([search, filter])} hasMore={hasMore} onMore={() => fetchInvoices(offset + PAGE_SIZE, search, filter)}>{pageRows => (
+                <Paged items={invoices} resetKey={JSON.stringify([search, filter])}>{pageRows => (
 <ul>
                   {pageRows.map((inv, i) => (
                     <li key={inv.id}

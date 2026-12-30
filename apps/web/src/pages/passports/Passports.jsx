@@ -1,3 +1,4 @@
+import { fetchAll } from '../../lib/fetchAll'
 import Paged from '../../components/Paged'
 import { useEffect, useState, useRef, useCallback } from 'react'
 import { expiryLevel } from '../../lib/passportExpiry'
@@ -12,17 +13,17 @@ import PassportDetail from './PassportDetail'
 import { ListSkeleton } from '../../components/Skeleton'
 
 const STATUSES = STATUSES_LIST.map(s => s.key)
-const PAGE_SIZE = 20
 const SEARCH_CAP = 200
 
-async function fetchPassportsBySearch(supabaseClient, { searchTerm, status, from, to, newOffset }) {
+async function fetchPassportsBySearch(supabaseClient, { searchTerm, status, from, to }) {
   const term = searchTerm?.trim()
 
-  function base() {
+  function base(join = 'candidates') {
     let q = supabaseClient
       .from('passports')
-      .select('*, candidates(full_name, phone)')
+      .select(`*, ${join}(full_name, phone)`)
       .order('created_at', { ascending: false })
+      .order('id')
 
     if (status && status !== 'all') q = q.eq('status', status)
     // A returned passport is back with the candidate: it leaves the working
@@ -35,13 +36,13 @@ async function fetchPassportsBySearch(supabaseClient, { searchTerm, status, from
   }
 
   if (!term) {
-    const { data } = await base().range(newOffset, newOffset + PAGE_SIZE - 1)
-    return { rows: data || [], isSearchMode: false }
+    const data = await fetchAll((a, b) => base().range(a, b))
+    return { rows: data }
   }
 
   const [byPassportNo, byCandidateName] = await Promise.all([
     base().ilike('passport_no', `%${term}%`).limit(SEARCH_CAP),
-    base().ilike('candidates.full_name', `%${term}%`).limit(SEARCH_CAP),
+    base('candidates!inner').ilike('candidates.full_name', `%${term}%`).limit(SEARCH_CAP),
   ])
 
   const seen   = new Set()
@@ -50,7 +51,7 @@ async function fetchPassportsBySearch(supabaseClient, { searchTerm, status, from
     if (!seen.has(p.id)) { seen.add(p.id); merged.push(p) }
   }
 
-  return { rows: merged.slice(newOffset, newOffset + PAGE_SIZE), isSearchMode: true, total: merged.length }
+  return { rows: merged }
 }
 
 export default function Passports() {
@@ -67,8 +68,6 @@ export default function Passports() {
   const [showAdd, setShowAdd]           = useState(false)
   const [showSmartUpload, setShowSmartUpload] = useState(false)
   const [selected, setSelected]         = useState(null)
-  const [offset, setOffset]             = useState(0)
-  const [hasMore, setHasMore]           = useState(true)
   const [bulkMode, setBulkMode]         = useState(false)
   const [bulkSelected, setBulkSelected] = useState([])
   const [bulkStatus, setBulkStatus]     = useState('')
@@ -96,17 +95,14 @@ export default function Passports() {
     else setLoadingMore(true)
 
     try {
-      const { rows, isSearchMode, total } = await fetchPassportsBySearch(
+      const { rows } = await fetchPassportsBySearch(
         supabase, { searchTerm, status, from, to, newOffset }
       )
 
       if (newOffset === 0) setPassports(rows)
       else setPassports(prev => [...prev, ...rows])
 
-      if (isSearchMode) setHasMore(newOffset + PAGE_SIZE < total)
-      else setHasMore(rows.length === PAGE_SIZE)
 
-      setOffset(newOffset)
     } catch (err) {
       console.error('[Passports] fetchPassports failed:', err)
       setFetchError(err.message || 'Failed to load passports')
@@ -164,10 +160,6 @@ export default function Passports() {
     setPassports(prev => prev.map(p => bulkSelected.includes(p.id) ? { ...p, status: bulkStatus } : p))
     setBulkUpdating(false)
     exitBulkMode()
-  }
-
-  async function loadMore() {
-    await fetchPassports(search, statusFilter, dateFrom, dateTo, offset + PAGE_SIZE)
   }
 
   const activeFilters = (statusFilter === 'all' ? 0 : 1) + (dateFrom ? 1 : 0) + (dateTo ? 1 : 0)
@@ -301,7 +293,7 @@ export default function Passports() {
                 {search ? `No results for "${search}"` : 'No passports found'}
               </p>
             ) : (
-              <Paged items={passports} resetKey={JSON.stringify([search, statusFilter, dateFrom, dateTo])} hasMore={hasMore} onMore={loadMore}>{pageRows => (
+              <Paged items={passports} resetKey={JSON.stringify([search, statusFilter, dateFrom, dateTo])}>{pageRows => (
 <ul>
                 {pageRows.map((p, i) => (
                   <li key={p.id} className={"flex items-center " + (i < passports.length - 1 ? 'border-b border-slate-800' : '')}>

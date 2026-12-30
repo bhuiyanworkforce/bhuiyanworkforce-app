@@ -1,3 +1,4 @@
+import { readPageSize } from '../../lib/pageSize'
 import { useAuth } from '../../hooks/useAuth'
 import Paged from '../../components/Paged'
 import { useState, useEffect, useCallback } from 'react'
@@ -25,7 +26,6 @@ import { Spinner } from '../../components/Skeleton'
 // and a Load More button showing the remaining count.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const PAGE_SIZE = 20
 
 function getChanges(l) {
   if (l.action !== 'UPDATE' || !l.old_data || !l.new_data) return []
@@ -40,15 +40,12 @@ function AuditLogView() {
   const [filterAction, setFilterAction] = useState('all')
   const [expanded, setExpanded]       = useState(null)
   const [loading, setLoading]         = useState(true)
-  const [, setLoadingMore] = useState(false)
   const [error, setError]             = useState(null)
-  const [offset, setOffset]           = useState(0)
   const [total, setTotal]             = useState(0)
-  const [hasMore, setHasMore]         = useState(false)
   const [names, setNames]               = useState({})   // user id -> full name
 
-  const fetchLogs = useCallback(async (newOffset = 0, tableFilter = filterTable, actionFilter = filterAction) => {
-    if (newOffset === 0) setLoading(true); else setLoadingMore(true)
+  const fetchLogs = useCallback(async (newOffset = 0, tableFilter = filterTable, actionFilter = filterAction, size = readPageSize(), quiet = false) => {
+    if (!quiet) setLoading(true)
     setError(null)
 
     try {
@@ -56,7 +53,8 @@ function AuditLogView() {
         .from('audit_logs')
         .select('*', { count: 'exact' })
         .order('created_at', { ascending: false })
-        .range(newOffset, newOffset + PAGE_SIZE - 1)
+        .order('id')
+        .range(newOffset, newOffset + size - 1)
 
       if (tableFilter !== 'all')  query = query.eq('table_name', tableFilter)
       if (actionFilter !== 'all') query = query.eq('action', actionFilter)
@@ -71,16 +69,13 @@ function AuditLogView() {
         const { data: profs } = await supabase.from('profiles').select('id, full_name, role').in('id', ids)
         if (profs) setNames(prev => ({ ...prev, ...Object.fromEntries(profs.map(p => [p.id, p.full_name || p.role])) }))
       }
-      setLogs(prev => newOffset === 0 ? rows : [...prev, ...rows])
+      setLogs(rows)
       setTotal(count || 0)
-      setOffset(newOffset)
-      setHasMore(newOffset + PAGE_SIZE < (count || 0))
     } catch (err) {
       console.error('AuditLog fetchLogs failed:', err)
       setError('Failed to load audit logs. Check your connection and try again.')
     } finally {
       setLoading(false)
-      setLoadingMore(false)
     }
   }, [filterTable, filterAction])
 
@@ -168,7 +163,7 @@ function AuditLogView() {
       {!loading && !error && logs.length > 0 && (
         <>
           <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
-            <Paged items={logs} hasMore={hasMore} onMore={() => fetchLogs(offset + PAGE_SIZE)}>{pageRows => (
+            <Paged items={logs} total={total} onPage={(p, size) => fetchLogs((p - 1) * size, filterTable, filterAction, size, true)}>{pageRows => (
 <ul>
               {pageRows.map((l, i) => {
                 const changes = getChanges(l)

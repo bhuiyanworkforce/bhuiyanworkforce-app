@@ -1,3 +1,4 @@
+import { fetchAll } from '../../lib/fetchAll'
 import Paged from '../../components/Paged'
 import PropTypes from 'prop-types'
 import { useState, useEffect, useCallback } from 'react'
@@ -7,7 +8,6 @@ import { calcSubAgentNet } from '../../lib/utils'
 import { Spinner } from '../../components/Skeleton'
 import VoucherButton from '../../components/VoucherButton'
 
-const PAGE_SIZE = 20
 
 // ─── Add Modal ────────────────────────────────────────────────────────────────
 
@@ -246,9 +246,7 @@ export default function AgentPayrollTab() {
   const [payrolls, setPayrolls]       = useState([])
   const [loading, setLoading]         = useState(true)
   const [, setLoadingMore] = useState(false)
-  const [offset, setOffset]           = useState(0)
   const [total, setTotal]             = useState(0)
-  const [hasMore, setHasMore]         = useState(false)
   const [filter, setFilter]           = useState('all')
   const [showAdd, setShowAdd]         = useState(false)
   const [selected, setSelected]       = useState(null)
@@ -256,19 +254,18 @@ export default function AgentPayrollTab() {
   const fetchPayrolls = useCallback(async (newOffset = 0, statusFilter = filter) => {
     if (newOffset === 0) setLoading(true); else setLoadingMore(true)
     try {
+      const build = () => {
       let q = supabase
         .from('payroll')
-        .select('*, sub_agents(full_name)', { count: 'exact' })
+        .select('*, sub_agents(full_name)')
         .order('period_start', { ascending: false })
-        .range(newOffset, newOffset + PAGE_SIZE - 1)
+        .order('id')
       if (statusFilter !== 'all') q = q.eq('status', statusFilter)
-      const { data, error, count } = await q
-      if (error) throw error
-      const rows = data || []
-      setPayrolls(prev => newOffset === 0 ? rows : [...prev, ...rows])
-      setTotal(count || 0)
-      setOffset(newOffset)
-      setHasMore(newOffset + PAGE_SIZE < (count || 0))
+      return q
+      }
+      const rows = await fetchAll((a, b) => build().range(a, b))
+      setPayrolls(prev => newOffset === 0 ? rows : prev)
+      setTotal(rows.length)
     } catch (err) {
       console.error('[AgentPayroll] fetch failed:', err)
       if (newOffset === 0) setPayrolls([])
@@ -317,7 +314,7 @@ export default function AgentPayrollTab() {
           <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
             {payrolls.length === 0
               ? <p className="text-center text-slate-600 py-12 text-sm">No payroll records</p>
-              : <Paged items={payrolls} hasMore={hasMore} onMore={() => fetchPayrolls(offset + PAGE_SIZE)}>{pageRows => (
+              : <Paged items={payrolls}>{pageRows => (
 <ul>{pageRows.map((p, i) => (
                   <li key={p.id}>
                     <button type="button" onClick={() => setSelected(p)}

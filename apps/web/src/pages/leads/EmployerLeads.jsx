@@ -1,3 +1,5 @@
+import { Pager } from '../../components/Paged'
+import { usePageSize } from '../../lib/pageSize'
 import PropTypes from 'prop-types'
 import CountryPicker from '../../components/CountryPicker'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -7,7 +9,7 @@ import { fetchAll } from '../../lib/fetchAll'
 import { safeDelete, todayISO, matchesEmailOrPhone } from '../../lib/utils'
 import {
   Plus, Search, Target, X, ChevronRight, AlertTriangle, RefreshCw, Trash2,
-  Mail, MessageCircle, ShieldCheck, ArrowRightCircle, Ban, CalendarClock, Upload, Reply, Inbox, ChevronLeft, Download, Pencil, CalendarOff,
+  Mail, MessageCircle, ShieldCheck, ArrowRightCircle, Ban, CalendarClock, Upload, Reply, Inbox, Download, Pencil, CalendarOff,
 } from 'lucide-react'
 import { ListSkeleton } from '../../components/Skeleton'
 import ImportLeadsModal from './ImportLeadsModal'
@@ -63,15 +65,6 @@ DownloadButton.propTypes = {
 }
 
 // Paging for the main list. The choice is remembered on this device.
-const PAGE_SIZES = [10, 25, 50, 100]
-const DEFAULT_PAGE_SIZE = 10
-const PAGE_SIZE_KEY = 'employer_leads_page_size'
-function readPageSize() {
-  try {
-    const n = Number(window.localStorage.getItem(PAGE_SIZE_KEY))
-    return PAGE_SIZES.includes(n) ? n : DEFAULT_PAGE_SIZE
-  } catch { return DEFAULT_PAGE_SIZE }
-}
 
 const STAGE_STYLE = {
   new:         { text: 'text-slate-400',   bg: 'bg-slate-500/15' },
@@ -1332,14 +1325,10 @@ export default function EmployerLeads() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const [confirmDelete, setConfirmDelete] = useState(null)
-  const [pageSize, setPageSize] = useState(readPageSize)
+  const [pageSize, setPageSize] = usePageSize()
+  const changePageSize = n => { setPageSize(n); setPage(1) }
   const [page, setPage] = useState(1)
 
-  function changePageSize(n) {
-    setPageSize(n)
-    setPage(1)
-    try { window.localStorage.setItem(PAGE_SIZE_KEY, String(n)) } catch { /* private mode: the choice just is not remembered */ }
-  }
 
   const fetchLeads = useCallback(async () => {
     setError(null)
@@ -1598,31 +1587,7 @@ export default function EmployerLeads() {
               })}
             </ul>
           )}
-          {filtered.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-slate-800 bg-slate-900">
-              <div className="flex items-center gap-2">
-                <label htmlFor="lead-page-size" className="text-slate-500 text-xs">Per page</label>
-                <select id="lead-page-size" value={pageSize} onChange={e => changePageSize(Number(e.target.value))}
-                  className="bg-slate-800 border border-slate-700 rounded-lg text-slate-200 text-xs font-semibold px-2 py-1.5 focus:outline-none focus:border-indigo-500">
-                  {PAGE_SIZES.map(n => <option key={n} value={n}>{n}</option>)}
-                </select>
-              </div>
-              <p className="text-slate-500 text-xs" aria-live="polite">
-                {pageStart + 1}-{Math.min(pageStart + pageSize, filtered.length)} of {filtered.length}
-              </p>
-              <div className="flex items-center gap-2">
-                <button type="button" onClick={() => setPage(safePage - 1)} disabled={safePage <= 1} aria-label="Previous page"
-                  className="p-2 rounded-xl bg-slate-800 text-slate-300 disabled:opacity-30">
-                  <ChevronLeft size={16} />
-                </button>
-                <span className="text-slate-400 text-xs font-semibold tabular-nums">{safePage} / {pageCount}</span>
-                <button type="button" onClick={() => setPage(safePage + 1)} disabled={safePage >= pageCount} aria-label="Next page"
-                  className="p-2 rounded-xl bg-slate-800 text-slate-300 disabled:opacity-30">
-                  <ChevronRight size={16} />
-                </button>
-              </div>
-            </div>
-          )}
+          <Pager page={safePage} pageSize={pageSize} total={filtered.length} onPage={setPage} onPageSize={changePageSize} />
         </div>
       )}
 

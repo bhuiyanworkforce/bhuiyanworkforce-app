@@ -8,7 +8,6 @@ import { fetchAll } from '../../lib/fetchAll'
 import VoucherButton from '../../components/VoucherButton'
 import { ListSkeleton } from '../../components/Skeleton'
 
-const PAGE_SIZE = 20
 // Expenses in these categories must name a vendor, so vendor totals stay complete.
 const VENDOR_REQUIRED = ['embassy_fee', 'medical', 'travel']
 
@@ -127,8 +126,6 @@ export default function Expenses() {
   const [expenses, setExpenses]     = useState([])
   const [loading, setLoading]       = useState(true)
   const [, setLoadingMore] = useState(false)
-  const [hasMore, setHasMore]       = useState(false)
-  const [offset, setOffset]         = useState(0)
   const [total, setTotal]           = useState(0)
   const [search, setSearch]         = useState('')
   const [filterCat, setFilterCat]   = useState('all')
@@ -137,23 +134,21 @@ export default function Expenses() {
   const fetchExpenses = useCallback(async (newOffset = 0, searchTerm = search, cat = filterCat) => {
     if (newOffset === 0) setLoading(true); else setLoadingMore(true)
     try {
+      const build = () => {
       let q = supabase
         .from('expenses')
-        .select('*, vendors(name)', { count: 'exact' })
+        .select('*, vendors(name)')
         .order('date', { ascending: false })
-        .range(newOffset, newOffset + PAGE_SIZE - 1)
+        .order('id')
 
       if (cat !== 'all') q = q.eq('category', cat)
       if (searchTerm)    q = q.ilike('description', `%${searchTerm}%`)
+      return q
+      }
+      const rows = await fetchAll((a, b) => build().range(a, b))
 
-      const { data, error, count } = await q
-      if (error) throw error
-
-      const rows = data || []
-      setExpenses(prev => newOffset === 0 ? rows : [...prev, ...rows])
-      setTotal(count || 0)
-      setOffset(newOffset)
-      setHasMore(newOffset + PAGE_SIZE < (count || 0))
+      setExpenses(prev => newOffset === 0 ? rows : prev)
+      setTotal(rows.length)
     } catch (err) {
       console.error('[Expenses] fetchExpenses failed:', err)
       if (newOffset === 0) setExpenses([])
@@ -201,7 +196,7 @@ export default function Expenses() {
       {loading ? <ListSkeleton rows={6} hasSearch={false} hasTabs={false} /> : (
         <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
           {expenses.length === 0 ? <p className="text-center text-slate-600 py-12 text-sm">No expenses found</p> : (
-            <Paged items={expenses} hasMore={hasMore} onMore={() => fetchExpenses(offset + PAGE_SIZE)}>{pageRows => (
+            <Paged items={expenses}>{pageRows => (
 <ul>{pageRows.map((e,i)=>(
               <li key={e.id} className={`flex items-center gap-3 px-4 py-4 ${i<expenses.length-1?'border-b border-slate-800':''}`}>
                 <div className="flex-1 min-w-0">
