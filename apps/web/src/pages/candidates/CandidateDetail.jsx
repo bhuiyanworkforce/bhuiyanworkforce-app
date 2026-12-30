@@ -529,10 +529,10 @@ export default function CandidateDetail({ candidate: initialCandidate, onClose, 
               <div className="relative">
                 <button
                   onClick={() => setShowStageMenu(p => !p)}
-                  disabled={updatingStage}
+                  disabled={updatingStage || viewOnly}
                   className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold ${stageColor(candidateStatus)}`}>
                   {stageLabel(candidateStatus)}
-                  <ChevronDown size={12}/>
+                  {!viewOnly && <ChevronDown size={12}/>}
                 </button>
                 {showStageMenu && (
                   <div className="absolute right-0 top-9 z-50 bg-slate-900 border border-slate-700 rounded-2xl overflow-hidden shadow-xl w-44">

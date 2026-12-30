@@ -1,3 +1,4 @@
+import Paged from '../../components/Paged'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
@@ -52,9 +53,10 @@ export default function StuckList() {
       </div>
       {error && <p className="text-red-400 text-sm">Could not load: {error}</p>}
       {loading ? <ListSkeleton rows={6} hasSearch={false} hasTabs={false} /> : (
-        <ul className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+        <Paged items={rows}>{pageRows => (
+<ul className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
           {!rows.length && !error && <li className="text-center text-slate-600 py-10 text-sm">Nothing is stuck</li>}
-          {rows.map(r => (
+          {pageRows.map(r => (
             <li key={r.key} className="border-b border-slate-800 last:border-0">
               <button type="button" onClick={() => navigate(r.to)} className="w-full text-left flex items-center justify-between gap-3 px-4 py-3">
                 <span className="min-w-0">
@@ -68,6 +70,7 @@ export default function StuckList() {
             </li>
           ))}
         </ul>
+)}</Paged>
       )}
     </div>
   )

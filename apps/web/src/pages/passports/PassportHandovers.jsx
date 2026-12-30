@@ -1,3 +1,4 @@
+import Paged from '../../components/Paged'
 import PropTypes from 'prop-types'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
@@ -99,8 +100,9 @@ export default function PassportHandovers({ passport, onRecorded }) {
       </div>
       {loadError && <p className="px-4 py-3 text-red-400 text-sm">Could not load handovers: {loadError}</p>}
       {!loadError && rows.length === 0 && <p className="text-center text-slate-600 py-6 text-sm">No handovers recorded</p>}
-      <ul>
-        {rows.map(h => (
+      <Paged items={rows}>{pageRows => (
+<ul>
+        {pageRows.map(h => (
           <li key={h.id} className="px-4 py-3 border-b border-slate-800 last:border-0 flex items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="text-slate-200 text-xs font-semibold">{h.from_holder} → {h.to_holder}: {h.received_by}</p>
@@ -113,6 +115,7 @@ export default function PassportHandovers({ passport, onRecorded }) {
           </li>
         ))}
       </ul>
+)}</Paged>
 
       {open && (
         <div className="fixed inset-0 z-[60] bg-black/70 flex items-end justify-center">

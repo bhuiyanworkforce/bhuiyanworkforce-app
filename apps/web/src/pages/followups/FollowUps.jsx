@@ -1,3 +1,4 @@
+import Paged from '../../components/Paged'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { fetchAll } from '../../lib/fetchAll'
@@ -91,7 +92,8 @@ export default function FollowUps() {
   )
 
   return (
-    <div className="flex flex-col gap-4">
+    <Paged items={problems}>{pageRows => (
+<div className="flex flex-col gap-4">
       <div>
         <h1 className="text-2xl font-extrabold text-slate-100">Follow-ups</h1>
         <p className="text-slate-500 text-sm">Calls at day 7, 30 and 90 after arrival</p>
@@ -102,7 +104,7 @@ export default function FollowUps() {
       {problems.length > 0 && (
         <section className="bg-red-500/10 border border-red-500/30 rounded-2xl p-4 flex flex-col gap-3">
           <h2 className="text-red-400 text-sm font-bold">Open problems ({problems.length})</h2>
-          {problems.map(c => (
+          {pageRows.map(c => (
             <div key={c.id} className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-slate-200 text-sm font-semibold">{nameOf(c.candidate_id)}</p>
@@ -115,9 +117,10 @@ export default function FollowUps() {
       )}
 
       {!loading && (
-        <ul className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+        <Paged items={due}>{pageRows => (
+<ul className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
           {!due.length && <li className="text-center text-slate-600 py-10 text-sm">No calls due</li>}
-          {due.map(p => (
+          {pageRows.map(p => (
             <li key={p.id} className="border-b border-slate-800 last:border-0 px-4 py-3 flex flex-col gap-2">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
@@ -147,7 +150,9 @@ export default function FollowUps() {
             </li>
           ))}
         </ul>
+)}</Paged>
       )}
     </div>
+)}</Paged>
   )
 }

@@ -1,3 +1,4 @@
+import Paged from '../../components/Paged'
 import { byGroup } from '../../lib/jobGroups'
 import { useEffect, useState, useCallback } from 'react'
 import { supabase } from '../../lib/supabase'
@@ -243,8 +244,9 @@ export default function JobCategories() {
                   {search ? 'No workers match your search' : 'No workers in this category yet'}
                 </div>
               ) : (
-                <div className="flex flex-col gap-2">
-                  {candidates.map(c => (
+                <Paged items={candidates} resetKey={JSON.stringify([selected?.id, search])}>{pageRows => (
+<div className="flex flex-col gap-2">
+                  {pageRows.map(c => (
                     <div key={c.id} className="flex items-center gap-2 bg-slate-800/50 hover:bg-slate-800 border border-slate-700/60 rounded-xl px-4 py-3 transition-colors">
                       <button
                         onClick={() => setOpenCandidate(c)}
@@ -284,6 +286,7 @@ export default function JobCategories() {
                     </div>
                   ))}
                 </div>
+)}</Paged>
               )}
             </div>
           )}

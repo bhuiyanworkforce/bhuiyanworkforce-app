@@ -1,3 +1,4 @@
+import Paged from '../../components/Paged'
 import PropTypes from 'prop-types'
 import AgentMoney from './AgentMoney'
 import { agentScore, taka, todayInDhaka } from '../../lib/agentStats'
@@ -415,8 +416,9 @@ export default function Agents() {
               <p className="text-sm">{search || riskFilter !== 'all' ? 'No agents match this view' : 'No agents recorded yet'}</p>
             </div>
           ) : (
-            <ul>
-              {filtered.map((a, i) => {
+            <Paged items={filtered} resetKey={JSON.stringify([search])}>{pageRows => (
+<ul>
+              {pageRows.map((a, i) => {
                 const style = RISK_STYLE[a.risk.level]
                 return (
                   <li key={a.id} className={`flex items-center gap-3 px-4 py-4 ${i < filtered.length - 1 ? 'border-b border-slate-800' : ''}`}>
@@ -446,6 +448,7 @@ export default function Agents() {
                 )
               })}
             </ul>
+)}</Paged>
           )}
         </div>
       )}

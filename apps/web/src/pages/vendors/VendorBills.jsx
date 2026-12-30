@@ -1,3 +1,4 @@
+import Paged from '../../components/Paged'
 import PropTypes from 'prop-types'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
@@ -50,7 +51,8 @@ export default function VendorBills({ vendorId, onPaid }) {
   const set = (k, v) => setBill(p => ({ ...p, [k]: v }))
 
   return (
-    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col gap-3">
+    <Paged items={bills}>{pageRows => (
+<div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col gap-3">
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-bold text-slate-300">Bills · Due <span className="text-rose-400">{money(totalDue)}</span></h3>
         <button type="button" onClick={() => setBill(bill ? null : emptyBill)} className="text-cyan-400 text-sm font-bold">{bill ? 'Cancel' : '+ Add bill'}</button>
@@ -69,7 +71,7 @@ export default function VendorBills({ vendorId, onPaid }) {
         </div>
       )}
       {bills.length === 0 && !bill && <p className="text-slate-600 text-sm">No bills recorded</p>}
-      {bills.map(b => (
+      {pageRows.map(b => (
         <div key={b.id} className="border-t border-slate-800 pt-3 flex flex-col gap-2">
           <div className="flex justify-between gap-3">
             <div className="min-w-0">
@@ -94,6 +96,7 @@ export default function VendorBills({ vendorId, onPaid }) {
         </div>
       ))}
     </div>
+)}</Paged>
   )
 }
 

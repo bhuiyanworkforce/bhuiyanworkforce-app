@@ -1,3 +1,4 @@
+import Paged from '../../components/Paged'
 import { useEffect, useState, useCallback } from 'react'
 import { useLocation } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
@@ -39,7 +40,7 @@ export default function Accounts() {
   const location = useLocation()
   const [invoices, setInvoices] = useState([])
   const [loading, setLoading] = useState(true)
-  const [loadingMore, setLoadingMore] = useState(false)
+  const [, setLoadingMore] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState(null)
   const [showCreate, setShowCreate] = useState(false)
@@ -280,8 +281,9 @@ export default function Accounts() {
               </div>
             ) : (
               <>
-                <ul>
-                  {invoices.map((inv, i) => (
+                <Paged items={invoices} resetKey={JSON.stringify([search, filter])} hasMore={hasMore} onMore={() => fetchInvoices(offset + PAGE_SIZE, search, filter)}>{pageRows => (
+<ul>
+                  {pageRows.map((inv, i) => (
                     <li key={inv.id}
                       className={`flex items-center justify-between px-4 py-4 ${i < invoices.length - 1 ? 'border-b border-slate-800' : ''}`}>
                       <button type="button" className="contents" onClick={() => setSelected(inv)}>
@@ -308,14 +310,8 @@ export default function Accounts() {
                     </li>
                   ))}
                 </ul>
-                {hasMore && (
-                  <button
-                    onClick={() => fetchInvoices(offset + PAGE_SIZE, search, filter)}
-                    disabled={loadingMore}
-                    className="w-full py-3 text-indigo-400 text-sm font-bold border-t border-slate-800 hover:bg-slate-800 transition-colors disabled:opacity-50">
-                    {loadingMore ? 'Loading...' : 'Load More'}
-                  </button>
-                )}
+)}</Paged>
+                
               </>
             )}
           </div>

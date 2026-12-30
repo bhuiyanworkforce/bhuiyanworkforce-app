@@ -1,3 +1,4 @@
+import Paged from '../../components/Paged'
 import PropTypes from 'prop-types'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
@@ -348,8 +349,9 @@ export default function Employers() {
               <p className="text-sm">{search ? 'No employers match your search' : 'No employers yet'}</p>
             </div>
           ) : (
-            <ul>
-              {filtered.map((e, i) => {
+            <Paged items={filtered} resetKey={JSON.stringify([search])}>{pageRows => (
+<ul>
+              {pageRows.map((e, i) => {
                 const style = STATUS_STYLE[e.contract_status] || STATUS_STYLE.prospect
                 return (
                   <li key={e.id} className={`flex items-center gap-3 px-4 py-4 ${i < filtered.length - 1 ? 'border-b border-slate-800' : ''}`}>
@@ -379,6 +381,7 @@ export default function Employers() {
                 )
               })}
             </ul>
+)}</Paged>
           )}
         </div>
       )}

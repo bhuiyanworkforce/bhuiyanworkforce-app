@@ -1,3 +1,4 @@
+import Paged from '../../components/Paged'
 import PropTypes from 'prop-types'
 import { useState, useEffect, useCallback } from 'react'
 import { supabase } from '../../lib/supabase'
@@ -252,7 +253,7 @@ EmployeePayrollDetail.propTypes = {
 export default function EmployeePayrollTab() {
   const [payrolls, setPayrolls]       = useState([])
   const [loading, setLoading]         = useState(true)
-  const [loadingMore, setLoadingMore] = useState(false)
+  const [, setLoadingMore] = useState(false)
   const [offset, setOffset]           = useState(0)
   const [total, setTotal]             = useState(0)
   const [hasMore, setHasMore]         = useState(false)
@@ -325,7 +326,8 @@ export default function EmployeePayrollTab() {
           <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
             {payrolls.length === 0
               ? <p className="text-center text-slate-600 py-12 text-sm">No employee payroll records</p>
-              : <ul>{payrolls.map((p, i) => (
+              : <Paged items={payrolls} hasMore={hasMore} onMore={() => fetchPayrolls(offset + PAGE_SIZE)}>{pageRows => (
+<ul>{pageRows.map((p, i) => (
                   <li key={p.id}>
                     <button type="button" onClick={() => setSelected(p)}
                       className={`w-full text-left px-4 py-4 active:bg-slate-800 transition-colors ${i < payrolls.length - 1 ? 'border-b border-slate-800' : ''}`}>
@@ -344,14 +346,10 @@ export default function EmployeePayrollTab() {
                     </button>
                   </li>
                 ))}</ul>
+)}</Paged>
             }
           </div>
-          {hasMore && (
-            <button onClick={() => fetchPayrolls(offset + PAGE_SIZE)} disabled={loadingMore}
-              className="w-full py-3 rounded-xl bg-slate-800 text-slate-300 text-sm font-bold disabled:opacity-50">
-              {loadingMore ? 'Loading…' : `Load More (${total - payrolls.length} remaining)`}
-            </button>
-          )}
+          
         </>
       )}
       {showAdd && <AddEmployeePayrollModal onClose={() => setShowAdd(false)} onSaved={() => { setShowAdd(false); fetchPayrolls(0) }}/>}

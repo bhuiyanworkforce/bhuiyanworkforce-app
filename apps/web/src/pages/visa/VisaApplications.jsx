@@ -1,3 +1,4 @@
+import Paged from '../../components/Paged'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
@@ -140,8 +141,9 @@ export default function VisaApplications() {
                 )}
               </div>
             ) : (
-              <ul>
-                {filtered.map((a, i) => (
+              <Paged items={filtered}>{pageRows => (
+<ul>
+                {pageRows.map((a, i) => (
                   <li key={a.id}
                     className={"flex items-center gap-3 px-4 py-4 transition-colors " + (i < filtered.length - 1 ? 'border-b border-slate-800' : '')}>
                     <button
@@ -172,6 +174,7 @@ export default function VisaApplications() {
                   </li>
                 ))}
               </ul>
+)}</Paged>
             )}
           </div>
         )}

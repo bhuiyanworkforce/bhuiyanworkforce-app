@@ -1,3 +1,4 @@
+import Paged from '../../components/Paged'
 import PropTypes from 'prop-types'
 import { useState, useEffect } from 'react'
 import { useSupabaseQuery } from '../../hooks/useSupabaseQuery'
@@ -385,7 +386,8 @@ export default function Cheques() {
       ) : (
         <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
           {filtered.length === 0 ? <p className="text-center text-slate-600 py-12 text-sm">No cheques found</p> : (
-            <ul>{filtered.map((c,i)=>(
+            <Paged items={filtered}>{pageRows => (
+<ul>{pageRows.map((c,i)=>(
               <li key={c.id} className={`flex items-start gap-2 px-4 py-4 transition-colors ${i<filtered.length-1?'border-b border-slate-800':''}`}>
                 <button type="button" onClick={()=>setSelected(c)} className="flex items-start gap-2 flex-1 min-w-0 text-left active:bg-slate-800">
                   <div className="flex-1 min-w-0">
@@ -415,6 +417,7 @@ export default function Cheques() {
                 </div>
               </li>
             ))}</ul>
+)}</Paged>
           )}
         </div>
       )}

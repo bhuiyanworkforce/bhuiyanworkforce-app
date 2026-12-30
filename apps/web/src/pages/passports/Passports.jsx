@@ -1,3 +1,4 @@
+import Paged from '../../components/Paged'
 import { useEffect, useState, useRef, useCallback } from 'react'
 import { expiryLevel } from '../../lib/passportExpiry'
 import { useLocation } from 'react-router-dom'
@@ -60,7 +61,7 @@ export default function Passports() {
 
   const [passports, setPassports]       = useState([])
   const [loading, setLoading]           = useState(true)
-  const [loadingMore, setLoadingMore]   = useState(false)
+  const [, setLoadingMore]   = useState(false)
   const [fetchError, setFetchError]     = useState('')
   const [search, setSearch]             = useState('')
   const [showAdd, setShowAdd]           = useState(false)
@@ -300,8 +301,9 @@ export default function Passports() {
                 {search ? `No results for "${search}"` : 'No passports found'}
               </p>
             ) : (
-              <ul>
-                {passports.map((p, i) => (
+              <Paged items={passports} resetKey={JSON.stringify([search, statusFilter, dateFrom, dateTo])} hasMore={hasMore} onMore={loadMore}>{pageRows => (
+<ul>
+                {pageRows.map((p, i) => (
                   <li key={p.id} className={"flex items-center " + (i < passports.length - 1 ? 'border-b border-slate-800' : '')}>
                     <button
                       type="button"
@@ -336,12 +338,9 @@ export default function Passports() {
                   </li>
                 ))}
               </ul>
+)}</Paged>
             )}
-            {hasMore && (
-              <button onClick={loadMore} disabled={loadingMore} className="w-full py-3 text-indigo-400 text-sm font-bold border-t border-slate-800 disabled:opacity-50">
-                {loadingMore ? 'Loading...' : 'Load More'}
-              </button>
-            )}
+            
           </div>
         )}
       </div>

@@ -1,3 +1,4 @@
+import Paged from '../../components/Paged'
 import PropTypes from 'prop-types'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
@@ -257,8 +258,9 @@ export default function SubAgentDetail({ subAgent, onClose }) {
           {payouts.length === 0 ? (
             <p className="text-center text-slate-600 py-8 text-sm">No payouts recorded</p>
           ) : (
-            <ul>
-              {payouts.map((p, i) => (
+            <Paged items={payouts}>{pageRows => (
+<ul>
+              {pageRows.map((p, i) => (
                 <li key={p.id} className={`flex items-center justify-between px-4 py-3 ${i < payouts.length - 1 ? 'border-b border-slate-800' : ''}`}>
                   <div>
                     <p className="text-emerald-400 font-bold text-sm">৳{Number.parseFloat(p.amount).toLocaleString()}</p>
@@ -269,6 +271,7 @@ export default function SubAgentDetail({ subAgent, onClose }) {
                 </li>
               ))}
             </ul>
+)}</Paged>
           )}
         </div>
 
@@ -280,8 +283,9 @@ export default function SubAgentDetail({ subAgent, onClose }) {
           {candidates.length === 0 ? (
             <p className="text-center text-slate-600 py-8 text-sm">No candidates assigned</p>
           ) : (
-            <ul>
-              {candidates.map((c, i) => (
+            <Paged items={candidates}>{pageRows => (
+<ul>
+              {pageRows.map((c, i) => (
                 <li key={c.id} className={`flex items-center gap-3 px-4 py-3 ${i < candidates.length - 1 ? 'border-b border-slate-800' : ''}`}>
                   <div className="w-8 h-8 rounded-full bg-indigo-500/15 flex items-center justify-center text-indigo-400 font-bold text-sm flex-none">
                     {c.full_name?.[0]?.toUpperCase()}
@@ -293,6 +297,7 @@ export default function SubAgentDetail({ subAgent, onClose }) {
                 </li>
               ))}
             </ul>
+)}</Paged>
           )}
         </div>
       </div>

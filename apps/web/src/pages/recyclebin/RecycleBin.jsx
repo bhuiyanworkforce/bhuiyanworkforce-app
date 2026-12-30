@@ -1,3 +1,4 @@
+import Paged from '../../components/Paged'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
@@ -67,9 +68,10 @@ export default function RecycleBin() {
       </div>
       {error && <p className="text-red-400 text-sm">Could not load: {error}</p>}
       {loading ? <ListSkeleton rows={5} hasSearch={false} hasTabs={false} /> : (
-        <ul className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+        <Paged items={items}>{pageRows => (
+<ul className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
           {!items.length && !error && <li className="text-center text-slate-600 py-10 text-sm">Nothing deleted</li>}
-          {items.map(i => (
+          {pageRows.map(i => (
             <li key={i.batch} className="flex items-center gap-3 px-4 py-3 border-b border-slate-800 last:border-0">
               <div className="flex-1 min-w-0">
                 <p className="text-slate-200 text-sm font-semibold truncate">{i.label || '(no name)'}</p>
@@ -88,6 +90,7 @@ export default function RecycleBin() {
             </li>
           ))}
         </ul>
+)}</Paged>
       )}
     </div>
   )

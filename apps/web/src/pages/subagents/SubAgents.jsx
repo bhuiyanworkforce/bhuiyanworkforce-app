@@ -1,3 +1,4 @@
+import Paged from '../../components/Paged'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { Plus, Users, Wallet, TrendingUp, AlertTriangle, RefreshCw } from 'lucide-react'
@@ -96,8 +97,9 @@ export default function SubAgents() {
       )
     }
     return (
-      <div className="flex flex-col gap-3">
-        {subAgents.map((subAgent, i) => (
+      <Paged items={subAgents}>{pageRows => (
+<div className="flex flex-col gap-3">
+        {pageRows.map((subAgent, i) => (
           <button key={subAgent.id} onClick={() => setSelected(subAgent)}
             className="bg-slate-900 border border-slate-800 rounded-2xl p-4 text-left active:bg-slate-800 transition-colors">
             <div className="flex items-center gap-3 mb-4">
@@ -128,6 +130,7 @@ export default function SubAgents() {
           </button>
         ))}
       </div>
+)}</Paged>
     )
   }
 

@@ -1,3 +1,4 @@
+import Paged from '../../components/Paged'
 import PropTypes from 'prop-types'
 import { useEffect, useState, useCallback } from 'react'
 import { supabase } from '../../lib/supabase'
@@ -7,7 +8,7 @@ import { fetchAll } from '../../lib/fetchAll'
 import VoucherButton from '../../components/VoucherButton'
 import { ListSkeleton } from '../../components/Skeleton'
 
-const PAGE_SIZE = 25
+const PAGE_SIZE = 20
 // Expenses in these categories must name a vendor, so vendor totals stay complete.
 const VENDOR_REQUIRED = ['embassy_fee', 'medical', 'travel']
 
@@ -125,7 +126,7 @@ AddExpenseModal.propTypes = {
 export default function Expenses() {
   const [expenses, setExpenses]     = useState([])
   const [loading, setLoading]       = useState(true)
-  const [loadingMore, setLoadingMore] = useState(false)
+  const [, setLoadingMore] = useState(false)
   const [hasMore, setHasMore]       = useState(false)
   const [offset, setOffset]         = useState(0)
   const [total, setTotal]           = useState(0)
@@ -200,7 +201,8 @@ export default function Expenses() {
       {loading ? <ListSkeleton rows={6} hasSearch={false} hasTabs={false} /> : (
         <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
           {expenses.length === 0 ? <p className="text-center text-slate-600 py-12 text-sm">No expenses found</p> : (
-            <ul>{expenses.map((e,i)=>(
+            <Paged items={expenses} hasMore={hasMore} onMore={() => fetchExpenses(offset + PAGE_SIZE)}>{pageRows => (
+<ul>{pageRows.map((e,i)=>(
               <li key={e.id} className={`flex items-center gap-3 px-4 py-4 ${i<expenses.length-1?'border-b border-slate-800':''}`}>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 mb-0.5">
@@ -217,17 +219,11 @@ export default function Expenses() {
                 </div>
               </li>
             ))}</ul>
+)}</Paged>
           )}
         </div>
       )}
-      {hasMore && (
-        <button
-          onClick={() => fetchExpenses(offset + PAGE_SIZE)}
-          disabled={loadingMore}
-          className="w-full py-3 rounded-xl bg-slate-800 text-slate-300 text-sm font-bold disabled:opacity-50">
-          {loadingMore ? 'Loading…' : `Load More (${total - expenses.length} remaining)`}
-        </button>
-      )}
+      
       {showAdd && <AddExpenseModal onClose={()=>setShowAdd(false)} onSaved={()=>{setShowAdd(false);fetchExpenses(0)}}/>}
     </div>
   )

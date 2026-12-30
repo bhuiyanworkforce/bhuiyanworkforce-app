@@ -1,3 +1,4 @@
+import Paged from '../../components/Paged'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
@@ -65,9 +66,10 @@ export default function Profit() {
               <p className="text-amber-400 text-xs mt-1">{taka(data.unlinked)} of expenses are not linked to any candidate, so they are not in these figures.</p>
             )}
           </div>
-          <ul className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+          <Paged items={data.list}>{pageRows => (
+<ul className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
             {!data.list.length && <li className="text-center text-slate-600 py-10 text-sm">No money recorded against candidates yet</li>}
-            {data.list.map(r => (
+            {pageRows.map(r => (
               <li key={r.id} className="px-4 py-3 border-b border-slate-800 last:border-0">
                 <div className="flex justify-between gap-3">
                   <p className="text-slate-200 text-sm font-semibold truncate">{r.name}</p>
@@ -81,6 +83,7 @@ export default function Profit() {
               </li>
             ))}
           </ul>
+)}</Paged>
         </>
       )}
     </div>

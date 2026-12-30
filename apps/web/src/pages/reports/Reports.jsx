@@ -1,3 +1,4 @@
+import Paged from '../../components/Paged'
 import { useState, useEffect, useCallback } from 'react'
 import { supabase } from '../../lib/supabase'
 import {
@@ -428,8 +429,9 @@ export default function Reports() {
                   <h2 className="text-sm font-bold text-slate-300">Sub Agent Performance</h2>
                   <button onClick={exportSubAgentsCSV} className="flex items-center gap-1 text-indigo-400 text-xs font-semibold"><Download size={13}/> CSV</button>
                 </div>
-                <ul>
-                  {data.agentPerformance.map((agent, i) => (
+                <Paged items={data.agentPerformance}>{pageRows => (
+<ul>
+                  {pageRows.map((agent, i) => (
                     <li key={agent.id} className={`px-5 py-4 ${i < data.agentPerformance.length-1 ? 'border-b border-slate-800' : ''}`}>
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-3">
@@ -447,6 +449,7 @@ export default function Reports() {
                     </li>
                   ))}
                 </ul>
+)}</Paged>
               </div>
             )}
           </>
@@ -478,8 +481,9 @@ export default function Reports() {
                 <button onClick={exportProfitCSV} className="flex items-center gap-1 text-indigo-400 text-xs font-semibold"><Download size={13}/> CSV</button>
               </div>
               {profitData.length > 0 ? (
-                <ul>
-                  {profitData.map((c, i) => (
+                <Paged items={profitData}>{pageRows => (
+<ul>
+                  {pageRows.map((c, i) => (
                     <li key={c.id} className={`px-5 py-4 ${i < profitData.length-1 ? 'border-b border-slate-800' : ''}`}>
                       <div className="flex items-center justify-between mb-2">
                         <div className="flex items-center gap-3">
@@ -502,6 +506,7 @@ export default function Reports() {
                     </li>
                   ))}
                 </ul>
+)}</Paged>
               ) : <p className="text-center text-slate-600 py-12 text-sm">No invoice data for this period</p>}
             </div>
           </>

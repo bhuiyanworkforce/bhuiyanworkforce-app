@@ -1,3 +1,4 @@
+import Paged from '../../components/Paged'
 import { useEffect, useState, useCallback } from 'react'
 import { supabase } from '../../lib/supabase'
 import { Plus, X, AlertCircle, RefreshCw, Shield, Mail, Users, Trash2 } from 'lucide-react'
@@ -397,8 +398,9 @@ export default function UsersPage() {
             <p className="text-sm">No users found</p>
           </div>
         ) : (
-          <div className="flex flex-col gap-2">
-            {users.map(user => (
+          <Paged items={users}>{pageRows => (
+<div className="flex flex-col gap-2">
+            {pageRows.map(user => (
               <div
                 key={user.id}
                 className="w-full bg-slate-900 border border-slate-800 rounded-2xl px-4 py-3.5 flex items-center justify-between"
@@ -444,6 +446,7 @@ export default function UsersPage() {
               </div>
             ))}
           </div>
+)}</Paged>
         )}
       </div>
 

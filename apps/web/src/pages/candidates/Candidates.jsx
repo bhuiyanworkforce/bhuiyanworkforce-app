@@ -1,3 +1,4 @@
+import Paged from '../../components/Paged'
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { useLocation } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
@@ -30,7 +31,7 @@ export default function Candidates() {
 
   const [candidates, setCandidates] = useState([])
   const [loading, setLoading] = useState(true)
-  const [searching, setSearching] = useState(false)
+  const [, setSearching] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [offset, setOffset] = useState(0)
   const [hasMore, setHasMore] = useState(true)
@@ -233,8 +234,9 @@ export default function Candidates() {
               </div>
             ) : (
               <>
-                <ul>
-                  {candidates.map((c, i) => (
+                <Paged items={candidates} resetKey={JSON.stringify([search, filterStage, showArchived, filters])} hasMore={hasMore} onMore={loadMore}>{pageRows => (
+<ul>
+                  {pageRows.map((c, i) => (
                     <li key={c.id}
                       className={`flex items-center gap-3 px-4 py-4 transition-colors ${i < candidates.length - 1 ? 'border-b border-slate-800' : ''}`}>
                       <button type="button" className="contents cursor-pointer" onClick={() => setSelected(c)}>
@@ -277,12 +279,8 @@ export default function Candidates() {
                     </li>
                   ))}
                 </ul>
-                {hasMore && (
-                  <button onClick={loadMore} disabled={searching}
-                    className="w-full py-3 text-indigo-400 text-sm font-bold border-t border-slate-800 hover:bg-slate-800 transition-colors disabled:opacity-50">
-                    {searching ? 'Loading...' : 'Load More'}
-                  </button>
-                )}
+)}</Paged>
+                
               </>
             )}
           </div>

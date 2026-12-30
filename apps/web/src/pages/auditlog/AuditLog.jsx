@@ -1,3 +1,4 @@
+import Paged from '../../components/Paged'
 import { useState, useEffect, useCallback } from 'react'
 import { supabase } from '../../lib/supabase'
 import { ChevronDown, ChevronUp, AlertTriangle, RefreshCw } from 'lucide-react'
@@ -23,7 +24,7 @@ import { Spinner } from '../../components/Skeleton'
 // and a Load More button showing the remaining count.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const PAGE_SIZE = 50
+const PAGE_SIZE = 20
 
 function getChanges(l) {
   if (l.action !== 'UPDATE' || !l.old_data || !l.new_data) return []
@@ -38,7 +39,7 @@ export default function AuditLog() {
   const [filterAction, setFilterAction] = useState('all')
   const [expanded, setExpanded]       = useState(null)
   const [loading, setLoading]         = useState(true)
-  const [loadingMore, setLoadingMore] = useState(false)
+  const [, setLoadingMore] = useState(false)
   const [error, setError]             = useState(null)
   const [offset, setOffset]           = useState(0)
   const [total, setTotal]             = useState(0)
@@ -166,8 +167,9 @@ export default function AuditLog() {
       {!loading && !error && logs.length > 0 && (
         <>
           <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
-            <ul>
-              {logs.map((l, i) => {
+            <Paged items={logs} hasMore={hasMore} onMore={() => fetchLogs(offset + PAGE_SIZE)}>{pageRows => (
+<ul>
+              {pageRows.map((l, i) => {
                 const changes = getChanges(l)
                 const isOpen = expanded === l.id
                 return (
@@ -248,15 +250,9 @@ export default function AuditLog() {
                 )
               })}
             </ul>
+)}</Paged>
           </div>
-          {hasMore && (
-            <button
-              onClick={() => fetchLogs(offset + PAGE_SIZE)}
-              disabled={loadingMore}
-              className="w-full py-3 rounded-xl bg-slate-800 text-slate-300 text-sm font-bold disabled:opacity-50">
-              {loadingMore ? 'Loading…' : `Load More (${total - logs.length} remaining)`}
-            </button>
-          )}
+          
         </>
       )}
     </div>

@@ -1,3 +1,4 @@
+import Paged from '../../components/Paged'
 import PropTypes from 'prop-types'
 import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
@@ -315,8 +316,9 @@ export default function Refunds() {
           {filtered.length === 0 ? (
             <p className="text-center text-slate-600 py-12 text-sm">No refunds found</p>
           ) : (
-            <ul>
-              {filtered.map((r, i) => (
+            <Paged items={filtered}>{pageRows => (
+<ul>
+              {pageRows.map((r, i) => (
                 <li key={r.id} className={`${i < filtered.length - 1 ? 'border-b border-slate-800' : ''}`}>
                   <button type="button" onClick={() => setSelected(r)} className="w-full flex items-center gap-3 px-4 py-4 active:bg-slate-800 transition-colors text-left">
                     <div className="flex-1 min-w-0">
@@ -333,6 +335,7 @@ export default function Refunds() {
                 </li>
               ))}
             </ul>
+)}</Paged>
           )}
         </div>
       )}

@@ -1,3 +1,4 @@
+import Paged from '../../components/Paged'
 import PropTypes from 'prop-types'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
@@ -147,8 +148,9 @@ function VendorDetail({ vendor, onClose }) {
           ) : expenses.length === 0 ? (
             <p className="text-center text-slate-600 py-8 text-sm">No expenses recorded</p>
           ) : (
-            <ul>
-              {expenses.map((e, i) => (
+            <Paged items={expenses}>{pageRows => (
+<ul>
+              {pageRows.map((e, i) => (
                 <li key={e.id} className={`px-4 py-3 flex justify-between items-center ${i < expenses.length-1 ? 'border-b border-slate-800' : ''}`}>
                   <div>
                     <p className="text-slate-200 text-sm font-semibold">{e.description || e.category}</p>
@@ -158,6 +160,7 @@ function VendorDetail({ vendor, onClose }) {
                 </li>
               ))}
             </ul>
+)}</Paged>
           )}
         </div>
       </div>
@@ -271,8 +274,9 @@ export default function Vendors() {
               <p className="text-sm">{search ? 'No vendors match your search' : 'No vendors yet'}</p>
             </div>
           ) : (
-            <ul>
-              {filtered.map((v, i) => (
+            <Paged items={filtered} resetKey={JSON.stringify([search])}>{pageRows => (
+<ul>
+              {pageRows.map((v, i) => (
                 <li key={v.id} className={`flex items-center gap-3 px-4 py-4 transition-colors ${i < filtered.length-1 ? 'border-b border-slate-800' : ''}`}>
                   <button type="button" className="flex items-center gap-3 flex-1 min-w-0 text-left active:bg-slate-800" onClick={() => setSelected(v)}>
                     <div className="w-10 h-10 rounded-xl bg-cyan-500/15 flex items-center justify-center flex-none"><Building2 size={18} className="text-cyan-400"/></div>
@@ -296,6 +300,7 @@ export default function Vendors() {
                 </li>
               ))}
             </ul>
+)}</Paged>
           )}
         </div>
       )}

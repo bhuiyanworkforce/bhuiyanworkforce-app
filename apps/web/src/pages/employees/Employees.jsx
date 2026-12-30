@@ -1,3 +1,4 @@
+import Paged from '../../components/Paged'
 import { useEffect, useState, useCallback } from 'react'
 import { supabase } from '../../lib/supabase'
 import { safeDelete } from '../../lib/utils'
@@ -374,8 +375,9 @@ export default function Employees() {
               {filter === 'active' && <button type="button" onClick={() => setShowAdd(true)} className="mt-4 text-indigo-400 text-sm font-semibold">Add first employee →</button>}
             </div>
           ) : (
-            <ul>
-              {filtered.map((emp, i) => (
+            <Paged items={filtered}>{pageRows => (
+<ul>
+              {pageRows.map((emp, i) => (
                 <li key={emp.id}
                   className={`flex items-center gap-3 px-4 py-4 transition-colors ${i < filtered.length - 1 ? 'border-b border-slate-800' : ''}`}>
                   <button
@@ -403,6 +405,7 @@ export default function Employees() {
                 </li>
               ))}
             </ul>
+)}</Paged>
           )}
         </div>
       )}
