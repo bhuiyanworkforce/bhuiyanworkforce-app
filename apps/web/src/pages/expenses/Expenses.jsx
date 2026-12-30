@@ -3,6 +3,7 @@ import { useEffect, useState, useCallback } from 'react'
 import { supabase } from '../../lib/supabase'
 import { Plus, Search, TrendingDown, X } from 'lucide-react'
 import { EXPENSE_CATEGORIES as CATEGORIES, MANUAL_EXPENSE_CATEGORIES, EXPENSE_CAT_COLOR as CAT_COLOR } from '../../lib/constants'
+import { fetchAll } from '../../lib/fetchAll'
 import VoucherButton from '../../components/VoucherButton'
 import { ListSkeleton } from '../../components/Skeleton'
 
@@ -11,7 +12,8 @@ const PAGE_SIZE = 25
 const VENDOR_REQUIRED = ['embassy_fee', 'medical', 'travel']
 
 function AddExpenseModal({ onClose, onSaved }) {
-  const [form, setForm] = useState({ date: new Date().toISOString().slice(0,10), category:'other', payee_name:'', description:'', amount:'', payment_method:'cash', reference_no:'', vendor_id:'' })
+  const [form, setForm] = useState({ date: new Date().toISOString().slice(0,10), category:'other', payee_name:'', description:'', amount:'', payment_method:'cash', reference_no:'', vendor_id:'', candidate_id:'' })
+  const [candidates, setCandidates] = useState([])
   const [vendors, setVendors] = useState([])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -27,13 +29,16 @@ function AddExpenseModal({ onClose, onSaved }) {
 
   useEffect(() => {
     supabase.from('vendors').select('id,name').order('name').then(({data})=>setVendors(data||[]))
+    fetchAll((from, to) => supabase.from('candidates').select('id,full_name,phone').is('archived_at', null).order('full_name').order('id').range(from, to))
+      .then(setCandidates)
+      .catch(() => setError('Could not load candidates. You can still save without one.'))
   }, [])
 
   async function handleSave() {
     if (!form.description || !form.amount) { setError('Description and amount required'); return }
     if (vendorRequired && !form.vendor_id) { setError('Choose a vendor. If it is not listed, add it on the Vendors page first.'); return }
     setSaving(true)
-    const { error: err } = await supabase.from('expenses').insert({ ...form, amount: Number.parseFloat(form.amount), vendor_id: form.vendor_id||null, reference_no: form.reference_no||null, payee_name: form.payee_name||null })
+    const { error: err } = await supabase.from('expenses').insert({ ...form, amount: Number.parseFloat(form.amount), vendor_id: form.vendor_id||null, candidate_id: form.candidate_id||null, reference_no: form.reference_no||null, payee_name: form.payee_name||null })
     if (err) { setError(err.message); setSaving(false); return }
     onSaved()
   }
@@ -87,6 +92,13 @@ function AddExpenseModal({ onClose, onSaved }) {
               <input value={form.reference_no} onChange={e=>set('reference_no',e.target.value)} placeholder="Optional" className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-slate-100 placeholder-slate-600 focus:outline-none focus:border-indigo-500" />
             </label>
           </div>
+          <label className="flex flex-col gap-1">
+            <span className="text-xs text-slate-500 font-semibold">For candidate (optional)</span>
+            <select value={form.candidate_id} onChange={e=>set('candidate_id',e.target.value)} className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-indigo-500">
+              <option value="">— Not for one candidate —</option>
+              {candidates.map(c=><option key={c.id} value={c.id}>{c.full_name}{c.phone ? ` (${c.phone})` : ''}</option>)}
+            </select>
+          </label>
           {(vendors.length > 0 || vendorRequired) && (
             <label className="flex flex-col gap-1">
               <span className="text-xs text-slate-500 font-semibold">{vendorRequired ? 'Vendor *' : 'Vendor (optional)'}</span>

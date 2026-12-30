@@ -5,6 +5,9 @@ import { safeDelete } from '../../lib/utils'
 import { PREFERRED_COUNTRIES } from '../../lib/constants'
 import { visaProcess, currentStepIndex } from '../../lib/visaProcesses'
 import VisaExtras from './VisaExtras'
+import VisaChecklist from './VisaChecklist'
+import { useChecklist } from '../../hooks/useChecklist'
+import { missingForStep } from '../../lib/checklist'
 import { useAuth } from '../../context/AuthContext'
 import EmployerSelect from './EmployerSelect'
 import { X, CheckCircle, Circle, Clock, AlertCircle, Edit2, Save, Trash2 } from 'lucide-react'
@@ -93,7 +96,22 @@ export default function VisaDetail({ visa: initialVisa, onClose, onUpdated, view
     setAdvancing(false)
   }
 
-  const goToStep = step => moveTo({ status: step.status, step_key: step.key, rejection_type: null, rejection_reason: null })
+  const checklist = useChecklist(visa, !viewOnly && Boolean(visa.candidate_id))
+
+  // Missing documents warn, they never block: real cases can run ahead of paperwork.
+  function goToStep(step) {
+    if (process.steps.indexOf(step) > currentIndex) {
+      let warning = ''
+      if (checklist.loading || checklist.error) {
+        warning = 'The checklist could not be checked.'
+      } else {
+        const missing = missingForStep(checklist.items, checklist.records, visa.country, step.key)
+        if (missing.length) warning = `Still missing:\n• ${missing.map(i => i.name).join('\n• ')}`
+      }
+      if (warning && !window.confirm(`${warning}\n\nMove to "${step.label}" anyway?`)) return
+    }
+    moveTo({ status: step.status, step_key: step.key, rejection_type: null, rejection_reason: null })
+  }
 
   async function saveEdit() {
     setSaving(true)
@@ -200,6 +218,8 @@ export default function VisaDetail({ visa: initialVisa, onClose, onUpdated, view
         </div>
 
         {!viewOnly && <VisaExtras key={visa.id} visa={visa} onSave={update} showPayments={['owner', 'manager'].includes(profile?.role)} />}
+
+        {!viewOnly && visa.candidate_id && <VisaChecklist candidateId={visa.candidate_id} checklist={checklist} />}
 
         {/* Workflow */}
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">

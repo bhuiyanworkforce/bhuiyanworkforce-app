@@ -9,73 +9,24 @@ import {
   Cell, PieChart, Pie, Legend,
 } from 'recharts'
 import { Spinner } from '../../components/Skeleton'
+import { useAuth } from '../../context/AuthContext'
+import { buildBackup } from '../../lib/backup'
+import { toCSV, downloadFile } from '../../lib/csv'
 
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
 
-// ─── BACKUP FIX ──────────────────────────────────────────────────────────────
-// The original backup used a sequential for-loop and called .select('*') with
-// no pagination. Supabase defaults to a 1,000-row limit, so any table with
-// more than 1,000 rows was silently truncated in the backup file.
-//
-// Fixes:
-//   1. fetchAllRows() pages through each table in 1,000-row chunks until
-//      exhausted, so the backup is always complete.
-//   2. Tables are fetched in parallel (Promise.all) instead of sequentially,
-//      making the backup roughly 14× faster on large datasets.
-//   3. Any per-table error is captured individually and attached to the backup
-//      object as a warning key so the file still downloads with all other data.
-// ─────────────────────────────────────────────────────────────────────────────
-async function fetchAllRows(supabaseClient, table) {
-  const CHUNK = 1000
-  let all = []
-  let from = 0
-  while (true) {
-    const { data, error } = await supabaseClient
-      .from(table)
-      .select('*')
-      .range(from, from + CHUNK - 1)
-    if (error) throw error
-    if (!data || data.length === 0) break
-    all = all.concat(data)
-    if (data.length < CHUNK) break
-    from += CHUNK
-  }
-  return all
-}
-
 async function runFullBackup(supabaseClient) {
-  const tables = ['candidates','passports','invoices','invoice_items','payments','agents','expenses','vendors','cheques','payroll','refunds','employees','visa_applications']
-  const backup = { exported_at: new Date().toISOString(), warnings: [] }
-
-  // Fetch all tables in parallel — each table is itself paginated
-  const results = await Promise.allSettled(
-    tables.map(table => fetchAllRows(supabaseClient, table))
-  )
-
-  results.forEach((result, i) => {
-    const table = tables[i]
-    if (result.status === 'fulfilled') {
-      backup[table] = result.value
-    } else {
-      backup[table] = []
-      backup.warnings.push(`${table}: ${result.reason?.message || 'fetch failed'}`)
-      console.error(`Backup failed for table "${table}":`, result.reason)
-    }
-  })
-
-  const a = document.createElement('a')
-  a.href = 'data:application/json,' + encodeURIComponent(JSON.stringify(backup, null, 2))
-  a.download = 'agencyos-backup-' + new Date().toISOString().slice(0, 10) + '.json'
-  a.click()
+  const backup = await buildBackup(supabaseClient)
+  downloadFile(JSON.stringify(backup, null, 2), `bhuiyan-backup-${backup.exported_at.slice(0, 10)}.json`, 'application/json')
+  const records = Object.values(backup.counts).reduce((n, c) => n + c, 0)
+  const summary = `Backup saved: ${records} records from ${Object.keys(backup.counts).length} tables. Uploaded files are not included.`
+  alert(backup.warnings.length ? `${summary}\n\nNOT backed up:\n${backup.warnings.join('\n')}` : summary)
 }
 
 function exportCSV(rows, filename) {
   if (!rows.length) return
-  const csv = [Object.keys(rows[0]).join(','), ...rows.map(r => Object.values(r).join(','))].join('\n')
-  const a = document.createElement('a')
-  a.href = 'data:text/csv,' + encodeURIComponent(csv)
-  a.download = `${filename}-${new Date().toISOString().split('T')[0]}.csv`
-  a.click()
+  // The leading BOM makes Excel read Bengali text correctly.
+  downloadFile('\uFEFF' + toCSV(rows), `${filename}-${new Date().toISOString().split('T')[0]}.csv`, 'text/csv;charset=utf-8')
 }
 
 async function exportInvoicesCSV() {
@@ -117,6 +68,7 @@ function getDateRange(period, customFrom, customTo) {
 }
 
 export default function Reports() {
+  const { profile } = useAuth()
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [fetchError, setFetchError] = useState(null)
@@ -568,8 +520,11 @@ export default function Reports() {
               { label: 'Export Passports',            desc: 'All passport records and status',                  icon: Stamp,      fn: exportPassportsCSV, color: 'from-amber-500 to-orange-600'  },
               { label: 'Export Sub Agent Report',         desc: 'Performance and commission data',                  icon: Users,      fn: exportSubAgentsCSV,    color: 'from-pink-500 to-rose-600'     },
               { label: 'Export Profit per Candidate', desc: 'Revenue, commission, refunds, net profit',         icon: DollarSign, fn: exportProfitCSV,    color: 'from-emerald-500 to-teal-600'  },
-              { label: 'Full Backup (JSON)',          desc: 'All data including employees & visa applications',  icon: Download,   fn: exportFullBackup,   color: 'from-slate-500 to-slate-600'   },
-            ].map(({ label, desc, icon: Icon, fn, color }) => (
+              { label: 'Full Backup (JSON)',          desc: 'All records (owner only). Uploaded files not included',  icon: Download,   fn: exportFullBackup,   color: 'from-slate-500 to-slate-600'   },
+            ]
+              // Other roles cannot read owner-only tables, so their copy would be incomplete.
+              .filter(item => item.fn !== exportFullBackup || profile?.role === 'owner')
+              .map(({ label, desc, icon: Icon, fn, color }) => (
               <button key={label} onClick={fn}
                 className="flex items-center gap-4 bg-slate-800/60 hover:bg-slate-800 border border-slate-700/50 rounded-2xl px-4 py-4 transition-colors text-left">
                 <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${color} flex items-center justify-center flex-none`}><Icon size={18} className="text-white"/></div>

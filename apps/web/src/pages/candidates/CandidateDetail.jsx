@@ -7,6 +7,7 @@ import { useDropzone } from 'react-dropzone'
 import EditCandidateModal from './EditCandidateModal'
 import CandidateRegistration from './CandidateRegistration'
 import CandidateVisa from './CandidateVisa'
+import CandidateExtras from './CandidateExtras'
 import { Spinner } from '../../components/Skeleton'
 import { useAuth } from '../../hooks/useAuth'
 
@@ -87,12 +88,14 @@ export default function CandidateDetail({ candidate: initialCandidate, onClose, 
         { count: invoiceCount },
         { count: docCount },
         { count: refundCount },
+        { count: expenseCount },
       ] = await Promise.all([
         supabase.from('passports').select('id', { count: 'exact', head: true }).eq('candidate_id', candidate.id),
         supabase.from('visa_applications').select('id', { count: 'exact', head: true }).eq('candidate_id', candidate.id),
         supabase.from('invoices').select('id', { count: 'exact', head: true }).eq('candidate_id', candidate.id),
         supabase.from('candidate_documents').select('id', { count: 'exact', head: true }).eq('candidate_id', candidate.id),
         supabase.from('refunds').select('id', { count: 'exact', head: true }).eq('candidate_id', candidate.id),
+        supabase.from('expenses').select('id', { count: 'exact', head: true }).eq('candidate_id', candidate.id),
       ])
 
       const blockers = []
@@ -100,6 +103,7 @@ export default function CandidateDetail({ candidate: initialCandidate, onClose, 
       if (visaCount) blockers.push(`${visaCount} visa application${visaCount !== 1 ? 's' : ''}`)
       if (invoiceCount) blockers.push(`${invoiceCount} invoice${invoiceCount !== 1 ? 's' : ''}`)
       if (docCount) blockers.push(`${docCount} document${docCount !== 1 ? 's' : ''}`)
+      if (expenseCount) blockers.push(`${expenseCount} expense${expenseCount !== 1 ? 's' : ''}`)
       if (refundCount) blockers.push(`${refundCount} refund${refundCount !== 1 ? 's' : ''}`)
 
       if (blockers.length) {
@@ -262,23 +266,14 @@ export default function CandidateDetail({ candidate: initialCandidate, onClose, 
     multiple: true,
   })
 
-  // Fix: neither step was checked. If storage removal succeeded but the
-  // database row delete failed (or vice versa), you'd end up with either
-  // an orphaned file still sitting in storage, or a database row pointing
-  // at a file that no longer exists — and the UI removed it from the list
-  // either way, so nobody would know.
+  // The file stays in storage so the recycle bin can restore the document.
+  // It is removed only when the owner deletes it for good from the bin.
   async function confirmAndDeleteDoc() {
     if (!confirmDeleteDoc) return
     setDeleting(true)
-    const { error: storageErr } = await supabase.storage.from('documents').remove([confirmDeleteDoc.storage_path])
-    if (storageErr) {
-      alert(`Could not delete file: ${storageErr.message}`)
-      setDeleting(false)
-      return
-    }
     const result = await safeDelete(supabase, 'candidate_documents', 'id', confirmDeleteDoc.id)
     if (!result.ok) {
-      alert(`File was removed from storage, but the record could not be deleted: ${result.message}`)
+      alert(`Could not delete the document: ${result.message}`)
       setDeleting(false)
       return
     }
@@ -593,6 +588,8 @@ export default function CandidateDetail({ candidate: initialCandidate, onClose, 
 
           <CandidateVisa candidateId={candidate.id} />
           {!viewOnly && (<>
+
+          <CandidateExtras candidate={candidate} role={profile?.role} />
 
           <div className="flex gap-2 overflow-x-auto scrollbar-hide">
             {['passports', 'invoices', 'documents'].map(t => (

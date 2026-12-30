@@ -130,6 +130,13 @@ const AuditLog         = lazyWithRetry(() => import('./pages/auditlog/AuditLog')
 const Employees        = lazyWithRetry(() => import('./pages/employees/Employees'),         'employees')
 const Users            = lazyWithRetry(() => import('./pages/users/Users'),                 'users')
 const JobCategories    = lazyWithRetry(() => import('./pages/jobs/JobCategories'),           'job-categories')
+const Checklists       = lazyWithRetry(() => import('./pages/checklists/Checklists'),       'checklists')
+const StuckList        = lazyWithRetry(() => import('./pages/stuck/StuckList'),              'stuck')
+const Profit           = lazyWithRetry(() => import('./pages/profit/Profit'),                 'profit')
+const RecycleBin       = lazyWithRetry(() => import('./pages/recyclebin/RecycleBin'),         'recycle-bin')
+const VerifyInvoice       = lazyWithRetry(() => import('./pages/verify/VerifyInvoice'),         'verify-invoice')
+const WorkerStatus     = lazyWithRetry(() => import('./pages/status/WorkerStatus'),           'worker-status')
+const FollowUps        = lazyWithRetry(() => import('./pages/followups/FollowUps'),           'follow-ups')
 const Login            = lazyWithRetry(() => import('./pages/auth/Login'),                  'login')
 
 function PageSpinner() {
@@ -154,6 +161,9 @@ export default function App() {
         <Suspense fallback={<PageSpinner />}>
           <Routes>
             <Route path="/login" element={<Login />} />
+            {/* Public: opened by scanning the QR code on an invoice */}
+            <Route path="/verify/:token" element={<VerifyInvoice />} />
+            <Route path="/status/:token" element={<WorkerStatus />} />
             <Route
               path="/"
               element={
@@ -184,6 +194,11 @@ export default function App() {
               <Route path="employees"  element={<Employees />} />
               <Route path="users"      element={<Users />} />
               <Route path="job-categories" element={<JobCategories />} />
+              <Route path="checklists" element={<Checklists />} />
+              <Route path="stuck"      element={<StuckList />} />
+              <Route path="follow-ups" element={<FollowUps />} />
+              <Route path="profit"     element={<Profit />} />
+              <Route path="recycle-bin" element={<RecycleBin />} />
             </Route>
           </Routes>
         </Suspense>

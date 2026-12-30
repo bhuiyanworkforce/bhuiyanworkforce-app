@@ -5,7 +5,7 @@ import {
   Wallet, LogOut, Menu, X, UserCircle,
   Settings, BarChart2, TrendingDown, Building2,
   CreditCard, DollarSign, RotateCcw,
-  ClipboardList, Briefcase, Shield, Globe, Handshake, Target
+  ClipboardList, Briefcase, Shield, Globe, Handshake, Target, Hourglass, PiggyBank, Trash2, PhoneCall
 } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
 import NotificationBell from '../components/NotificationBell';
@@ -17,7 +17,10 @@ const NAV = [
   { to: 'passports', label: 'Passports', icon: Stamp, group: 'core' },
   { to: 'visa', label: 'Visa', icon: FileText, group: 'core' },
   { to: 'candidates', label: 'Candidates', icon: Users, group: 'core' },
+  { to: 'stuck', label: 'Stuck', icon: Hourglass, group: 'core' },
+  { to: 'follow-ups', label: 'Follow-ups', icon: PhoneCall, group: 'core' },
   { to: 'job-categories', label: 'Job Categories', icon: Briefcase, group: 'core' },
+  { to: 'checklists', label: 'Checklists', icon: ClipboardList, group: 'core' },
   { to: 'sub-agents', label: 'Sub Agents', icon: UserCircle, group: 'core' },
   // Owner-only: international intermediary partners and direct employers.
   // Hidden from managers/assistants/sub-agents here in the UI, and enforced
@@ -34,8 +37,10 @@ const NAV = [
   { to: 'payroll', label: 'Payroll', icon: CreditCard, group: 'finance' },
   { to: 'cheques', label: 'Cheques', icon: DollarSign, group: 'finance' },
   { to: 'refunds', label: 'Refunds', icon: RotateCcw, group: 'finance' },
+  { to: 'profit', label: 'Profit', icon: PiggyBank, group: 'finance', ownerOnly: true },
   { to: 'reports', label: 'Reports', icon: BarChart2, group: 'analytics' },
   { to: 'audit-log', label: 'Audit Log', icon: ClipboardList, group: 'analytics' },
+  { to: 'recycle-bin', label: 'Recycle Bin', icon: Trash2, group: 'analytics', ownerOnly: true },
 ];
 
 const BOTTOM_NAV = [
@@ -79,7 +84,7 @@ export default function AppLayout() {
   const ownerCoreNav    = NAV.filter(n => n.group === 'core')
   const managerCoreNav  = NAV.filter(n => n.group === 'core' && n.to !== 'users' && !n.ownerOnly)
   const agentNav        = NAV.filter(n => n.to === 'candidates')
-  const assistantNav    = NAV.filter(n => ['dashboard', 'candidates', 'passports', 'visa'].includes(n.to))
+  const assistantNav    = NAV.filter(n => ['dashboard', 'candidates', 'passports', 'visa', 'stuck', 'follow-ups'].includes(n.to))
   const agentBottom     = BOTTOM_NAV.filter(n => n.to === 'candidates')
   const assistantBottom = BOTTOM_NAV.filter(n => ['dashboard', 'candidates', 'passports', 'visa'].includes(n.to))
 
@@ -240,7 +245,7 @@ export default function AppLayout() {
               <div className="mb-8">
                 <div className="text-[10px] font-bold text-slate-600 uppercase tracking-widest px-4 mb-2">Finance</div>
                 <nav className="flex flex-col gap-1">
-                  {NAV.filter(n => n.group === 'finance').map(({ to, label, icon: Icon }) => (
+                  {NAV.filter(n => n.group === 'finance' && (isOwner || !n.ownerOnly)).map(({ to, label, icon: Icon }) => (
                     <NavLink
                       key={to}
                       to={to}
@@ -257,7 +262,7 @@ export default function AppLayout() {
               <div className="mb-8">
                 <div className="text-[10px] font-bold text-slate-600 uppercase tracking-widest px-4 mb-2">Analytics</div>
                 <nav className="flex flex-col gap-1">
-                  {NAV.filter(n => n.group === 'analytics').map(({ to, label, icon: Icon }) => (
+                  {NAV.filter(n => n.group === 'analytics' && (isOwner || !n.ownerOnly)).map(({ to, label, icon: Icon }) => (
                     <NavLink
                       key={to}
                       to={to}

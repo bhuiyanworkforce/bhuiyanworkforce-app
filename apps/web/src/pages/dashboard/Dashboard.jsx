@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import { PASSPORT_WORKFLOW_STAGES as WORKFLOW_STAGES } from '../../lib/constants'
 import { safeFloat } from '../../lib/utils'
+import { EXPIRY_WARN_MONTHS, monthsAhead, expiryLevel } from '../../lib/passportExpiry'
 import { DashboardSkeleton } from '../../components/Skeleton'
 import VisaAlertsCard from '../../components/VisaAlertsCard'
 import DueAlertsCard from '../../components/DueAlertsCard'
@@ -39,6 +40,7 @@ export default function Dashboard() {
   })
   const [workflowCounts, setWorkflowCounts] = useState([])
   const [expiringPassports, setExpiringPassports] = useState([])
+  const [expiringCount, setExpiringCount] = useState(0)
   const [recentActivity, setRecentActivity] = useState([])
 
   useEffect(() => {
@@ -51,8 +53,6 @@ export default function Dashboard() {
     try {
       const nowMs = Date.now()
       const now = new Date(nowMs)
-      const in90days = new Date(nowMs)
-      in90days.setDate(in90days.getDate() + 90)
 
       const results = await Promise.allSettled([
         supabase.from('passports').select('*', { count: 'exact', head: true }),
@@ -62,9 +62,10 @@ export default function Dashboard() {
         supabase.from('sub_agents').select('*', { count: 'exact', head: true }),
         supabase.from('passports').select('status'),
         supabase.from('passports')
-          .select('passport_no, expiry_date, candidates(full_name)')
-          .lte('expiry_date', in90days.toISOString().split('T')[0])
-          .gte('expiry_date', now.toISOString().split('T')[0])
+          .select('passport_no, expiry_date, candidates(full_name)', { count: 'exact' })
+          .lte('expiry_date', monthsAhead(EXPIRY_WARN_MONTHS, now))
+          .gte('expiry_date', now.toLocaleDateString('en-CA'))
+          .not('status', 'in', '("returned","cancelled")')
           .order('expiry_date', { ascending: true }).limit(5),
         hideFinance ? Promise.resolve({ data: [], error: null }) : supabase.from('invoices').select('total, status, due_date'),
         supabase.from('passport_workflow_logs')
@@ -122,6 +123,7 @@ export default function Dashboard() {
         thisMonthExpenses,
       })
       setExpiringPassports(expiring || [])
+      setExpiringCount(settled(r5, { count: 0 }).count || 0)
 
       // Expiry emails are sent by the scheduled DB job notify_expiring_passports()
       // (see migration 20261012000001). They used to fire from here on every
@@ -267,7 +269,7 @@ export default function Dashboard() {
         <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl overflow-hidden">
           <div className="flex items-center gap-2 px-4 py-3 border-b border-amber-500/20">
             <AlertTriangle size={16} className="text-amber-400 flex-none"/>
-            <h3 className="text-sm font-bold text-amber-400">{expiringPassports.length} Passport{expiringPassports.length > 1 ? 's' : ''} Expiring Within 90 Days</h3>
+            <h3 className="text-sm font-bold text-amber-400">{expiringCount} Passport{expiringCount > 1 ? 's' : ''} Expiring Within {EXPIRY_WARN_MONTHS} Months</h3>
           </div>
           <ul>
             {expiringPassports.map((p, i) => {
@@ -279,7 +281,7 @@ export default function Dashboard() {
                     <p className="text-slate-200 text-sm font-semibold">{p.candidates?.full_name}</p>
                     <p className="text-slate-500 text-xs font-mono">{p.passport_no}</p>
                   </div>
-                  <span className={`text-xs font-bold px-2 py-1 rounded-full ${daysLeft <= 30 ? 'bg-red-500/20 text-red-400' : 'bg-amber-500/20 text-amber-400'}`}>
+                  <span className={`text-xs font-bold px-2 py-1 rounded-full ${expiryLevel(p.expiry_date) === 'urgent' ? 'bg-red-500/20 text-red-400' : 'bg-amber-500/20 text-amber-400'}`}>
                     {daysLeft}d left
                   </span>
                 </li>

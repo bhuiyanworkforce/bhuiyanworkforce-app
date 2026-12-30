@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef, useCallback } from 'react'
+import { expiryLevel } from '../../lib/passportExpiry'
 import { useLocation } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
@@ -168,13 +169,6 @@ export default function Passports() {
     await fetchPassports(search, statusFilter, dateFrom, dateTo, offset + PAGE_SIZE)
   }
 
-  const isExpiringSoon = (expiry) => {
-    if (!expiry) return false
-    const months3 = new Date()
-    months3.setMonth(months3.getMonth() + 3)
-    return new Date(expiry) < months3
-  }
-
   const activeFilters = (statusFilter === 'all' ? 0 : 1) + (dateFrom ? 1 : 0) + (dateTo ? 1 : 0)
 
   function getBulkButtonLabel() {
@@ -330,8 +324,8 @@ export default function Passports() {
                       <div className="flex-1 min-w-0">
                         <p className="text-slate-200 text-sm font-semibold truncate">{p.candidates?.full_name}</p>
                         <p className="text-slate-500 text-xs font-mono">{p.passport_no}</p>
-                        {isExpiringSoon(p.expiry_date) && (
-                          <p className="text-amber-400 text-xs mt-0.5">Expires {new Date(p.expiry_date).toLocaleDateString()}</p>
+                        {expiryLevel(p.expiry_date) && (
+                          <p className="text-amber-400 text-xs mt-0.5">{expiryLevel(p.expiry_date) === 'expired' ? 'Expired' : 'Expires'} {new Date(p.expiry_date).toLocaleDateString()}</p>
                         )}
                       </div>
                       <span className={"text-[10px] font-bold uppercase tracking-wide px-2 py-1 rounded-full " + (STATUS_COLOR[p.status] || 'bg-slate-700 text-slate-300')}>

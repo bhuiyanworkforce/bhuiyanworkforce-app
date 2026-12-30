@@ -4,6 +4,8 @@ import { supabase } from '../../lib/supabase'
 import { X, Download, CheckCircle, Pencil, XCircle, Plus } from 'lucide-react'
 import { Spinner } from '../../components/Skeleton'
 import { downloadInvoicePdf, printInvoiceFallback } from '../../lib/invoicePdf'
+import { qrDataUrl } from '../../lib/qr'
+import { verifyUrl } from '../../lib/verifyLink'
 
 const PAYMENT_METHODS = ['cash', 'bank_transfer', 'cheque', 'bkash', 'nagad', 'other']
 
@@ -31,31 +33,48 @@ export default function InvoiceDetail({ invoice: initialInvoice, onClose, onUpda
   const [pdfBusy, setPdfBusy] = useState(false)
   const [people, setPeople] = useState({}) // profile id → { full_name, role }
 
-  useEffect(() => {
-    async function load() {
-      try {
-        const [{ data: it }, { data: pay }] = await Promise.all([
-          supabase.from('invoice_items').select('*').eq('invoice_id', invoice.id),
-          supabase.from('payments').select('*').eq('invoice_id', invoice.id).order('created_at', { ascending: false }),
-        ])
-        setItems(it || [])
-        setPayments(pay || [])
+  const [loadError, setLoadError] = useState('')
+  const [unsigned, setUnsigned] = useState(false) // no signed cost sheet for this worker
+  const [verifyToken, setVerifyToken] = useState(initialInvoice.verify_token || '')
 
-        // Names for "Issued by" / "Received by". Best-effort: a failure here
-        // must never block the invoice from opening.
-        const ids = [...new Set([invoice.created_by, ...(pay || []).map(p => p.received_by)].filter(Boolean))]
-        if (ids.length) {
-          const { data: profs } = await supabase.from('profiles').select('id, full_name, role').in('id', ids)
-          setPeople(Object.fromEntries((profs || []).map(p => [p.id, p])))
-        }
-      } catch (err) {
-        console.error('[InvoiceDetail] load failed:', err)
-      } finally {
-        setLoading(false)
+  async function load() {
+    try {
+      const [itemRes, payRes] = await Promise.all([
+        supabase.from('invoice_items').select('*').eq('invoice_id', invoice.id),
+        supabase.from('payments').select('*').eq('invoice_id', invoice.id),
+      ])
+      // A failed read must never look like "nothing paid".
+      if (itemRes.error || payRes.error) throw itemRes.error || payRes.error
+      const pay = [...(payRes.data || [])].sort((x, y) => String(y.created_at || '').localeCompare(String(x.created_at || '')))
+      setItems(itemRes.data || [])
+      setPayments(pay)
+      setLoadError('')
+
+      // Token for the QR check page. Absent until its migration has run.
+      const tok = await supabase.from('invoices').select('verify_token').eq('id', invoice.id).maybeSingle()
+      if (tok.data?.verify_token) setVerifyToken(tok.data.verify_token)
+
+      if (invoice.candidate_id) {
+        const terms = await supabase.from('candidate_terms').select('signed_at')
+          .eq('candidate_id', invoice.candidate_id).order('created_at', { ascending: false }).limit(1)
+        setUnsigned(!terms.error && !terms.data?.[0]?.signed_at)
       }
+
+      // Names for "Issued by" / "Received by". Best-effort: a failure here
+      // must never block the invoice from opening.
+      const ids = [...new Set([invoice.created_by, ...pay.map(p => p.received_by)].filter(Boolean))]
+      if (ids.length) {
+        const { data: profs } = await supabase.from('profiles').select('id, full_name, role').in('id', ids)
+        setPeople(Object.fromEntries((profs || []).map(p => [p.id, p])))
+      }
+    } catch (err) {
+      console.error('[InvoiceDetail] load failed:', err)
+      setLoadError(err.message || 'Unknown error')
+    } finally {
+      setLoading(false)
     }
-    load()
-  }, [])
+  }
+  useEffect(() => { load() }, [])
 
   const totalPaid = payments.reduce((s, p) => s + (Number.parseFloat(p.amount) || 0), 0)
   const remaining = (Number.parseFloat(invoice.total) || 0) - totalPaid
@@ -122,7 +141,7 @@ export default function InvoiceDetail({ invoice: initialInvoice, onClose, onUpda
       is_read: false,
     })
 
-    setPayments(prev => [{ ...payForm, amount, receipt_no: receiptNo, received_by: user.id, created_at: new Date().toISOString() }, ...prev])
+    await load() // show what the database really holds
     setInvoice(prev => ({ ...prev, status: newStatus || prev.status, receipt_no: receiptNo || prev.receipt_no }))
     setShowPayment(false)
     setPayForm({ amount: '', method: 'cash', notes: '' })
@@ -242,7 +261,7 @@ export default function InvoiceDetail({ invoice: initialInvoice, onClose, onUpda
       setPeople(known)
     }
     const data = {
-      invoice,
+      invoice: { ...invoice, verify_token: verifyToken },
       items,
       payments: payments.map(p => ({ ...p, received_by_name: known[p.received_by]?.full_name || '' })),
       issuer: known[invoice.created_by] || null,
@@ -265,10 +284,10 @@ export default function InvoiceDetail({ invoice: initialInvoice, onClose, onUpda
           <p className="text-slate-100 font-bold text-sm">{invoice.invoice_no}</p>
           <p className="text-slate-500 text-xs">{invoice.candidates?.full_name}</p>
         </div>
-        <button onClick={downloadPdf} disabled={loading || pdfBusy} className="flex items-center gap-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-300 px-3 py-2 rounded-xl text-xs font-semibold">
+        <button onClick={downloadPdf} disabled={loading || pdfBusy || !!loadError} className="flex items-center gap-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-300 px-3 py-2 rounded-xl text-xs font-semibold">
           <Download size={13} /> {pdfBusy ? 'Preparing…' : 'PDF'}
         </button>
-        {invoice.status !== 'cancelled' && invoice.status !== 'paid' && (
+        {!loadError && invoice.status !== 'cancelled' && invoice.status !== 'paid' && (
           <button onClick={openEditModal} className="flex items-center gap-1 bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-2 rounded-xl text-xs font-semibold">
             <Pencil size={13} /> Edit
           </button>
@@ -293,7 +312,12 @@ export default function InvoiceDetail({ invoice: initialInvoice, onClose, onUpda
               <p className="text-indigo-400 text-lg font-extrabold">৳{(Number.parseFloat(invoice.total)||0).toLocaleString()}</p>
             </div>
           </div>
-          {invoice.status !== 'cancelled' && (
+          {loadError && (
+            <p role="alert" className="text-red-400 text-sm bg-red-500/10 rounded-xl p-3">
+              Could not load payments: {loadError}. Close this invoice and open it again before taking money.
+            </p>
+          )}
+          {!loadError && invoice.status !== 'cancelled' && (
             <div className="mt-1">
               <div className="flex justify-between text-xs mb-1.5">
                 <span className="text-emerald-400 font-semibold">Paid ৳{totalPaid.toLocaleString()}</span>
@@ -366,7 +390,7 @@ export default function InvoiceDetail({ invoice: initialInvoice, onClose, onUpda
           </div>
         )}
 
-        {invoice.status !== 'cancelled' && invoice.status !== 'paid' && (
+        {!loadError && invoice.status !== 'cancelled' && invoice.status !== 'paid' && (
           <div className="flex flex-col gap-3">
             <button onClick={openPaymentModal}
               className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-bold py-3.5 rounded-2xl shadow-lg shadow-emerald-500/20">
@@ -389,6 +413,17 @@ export default function InvoiceDetail({ invoice: initialInvoice, onClose, onUpda
           </div>
         )}
 
+        {!loadError && verifyToken && payments.length > 0 && (
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-center gap-4">
+            <img src={qrDataUrl(verifyUrl(verifyToken))} alt="QR code to check this invoice" className="w-28 h-28 rounded-lg bg-white" />
+            <div className="min-w-0">
+              <p className="text-slate-200 font-bold text-sm">Scan to check</p>
+              <p className="text-slate-500 text-xs mt-0.5">Shows invoice number, date, amounts and status only.</p>
+              <a href={verifyUrl(verifyToken)} target="_blank" rel="noopener noreferrer" className="text-indigo-400 text-xs font-semibold underline">Open the check page</a>
+            </div>
+          </div>
+        )}
+
         {invoice.status === 'cancelled' && (
           <div className="bg-red-500/10 border border-red-500/30 rounded-2xl p-4 flex items-center gap-3">
             <XCircle size={24} className="text-red-400 flex-none" />
@@ -406,6 +441,7 @@ export default function InvoiceDetail({ invoice: initialInvoice, onClose, onUpda
           <div className="bg-[#0d1526] rounded-t-2xl w-full p-5 pb-24">
             <h2 className="text-lg font-bold text-slate-100 mb-1">Record Payment</h2>
             <p className="text-slate-500 text-xs mb-4">Remaining: ৳{remaining.toLocaleString()}</p>
+            {unsigned && <p className="text-amber-400 text-xs mb-3">This worker has not signed a cost sheet yet. Get it signed before taking money.</p>}
             <div className="flex flex-col gap-4">
               <div className="flex flex-col gap-1">
                 <label htmlFor="pay-amount" className="text-xs text-slate-500 font-semibold">Amount (৳) *</label>

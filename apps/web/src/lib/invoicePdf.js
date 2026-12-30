@@ -14,6 +14,8 @@
 // opens the classic print window instead.
 
 import { formatBDT } from './utils.js'
+import { qrDataUrl } from './qr.js'
+import { verifyUrl } from './verifyLink.js'
 
 // ── Edit these to change what appears on every invoice ─────────────────────────
 export const INVOICE_COMPANY = {
@@ -101,6 +103,9 @@ export function buildInvoiceBody({ invoice, items, payments = [], issuer, logo }
   const issuerName = issuer?.full_name || ''
   const issuerRole = issuer?.role ? label(issuer.role) : ''
   const C = INVOICE_COMPANY
+  // QR to the public check page, printed once money has been received.
+  const qrBlock = invoice.verify_token && payments.length ? `
+    <div class="qr"><img src="${qrDataUrl(verifyUrl(invoice.verify_token))}" alt=""/><div>Scan to check this invoice</div></div>` : ''
   const contactBits = [C.address, C.phone, C.email, C.website].filter(Boolean).map(esc).join('  •  ')
 
   const itemRows = items.map((it, i) => `
@@ -184,6 +189,8 @@ export function buildInvoiceBody({ invoice, items, payments = [], issuer, logo }
   .inv .notes { margin-top: 20px; padding: 12px 14px; background: #F8FAFC; border-left: 3px solid ${GOLD}; border-radius: 4px; font-size: 12px; color: #4B5563; }
   .inv .notes .k { display: block; font-size: 10px; font-weight: 800; letter-spacing: 1.6px; text-transform: uppercase; color: #9CA3AF; margin-bottom: 3px; }
   .inv .cancel-note { margin-top: 16px; padding: 10px 14px; background: #FEF2F2; color: #991B1B; border-radius: 8px; font-size: 12px; }
+  .inv .qr { margin-top: 24px; width: 130px; text-align: center; font-size: 10px; color: #6B7280; }
+  .inv .qr img { width: 118px; height: 118px; display: block; margin: 0 auto 4px; }
   .inv .sign { display: flex; justify-content: space-between; gap: 60px; margin-top: 46px; }
   .inv .sign .box { flex: 1; text-align: center; }
   .inv .sign .line { border-top: 1.5px solid #9CA3AF; padding-top: 6px; }
@@ -236,6 +243,7 @@ export function buildInvoiceBody({ invoice, items, payments = [], issuer, logo }
     ${paymentsBlock}
     ${notesBlock}
     ${cancelBlock}
+    ${qrBlock}
 
     <div class="sign">
       <div class="box"><div class="blank"></div><div class="line">

@@ -1,0 +1,55 @@
+// Bengali cost and contract sheet, signed by the worker before paying. A4.
+import { bodyToPdfBlob, downloadPdfBlob, loadLogoDataUrl, esc, INVOICE_COMPANY } from './invoicePdf.js'
+
+const bdt = v => `৳${(Number(v) || 0).toLocaleString('en-IN')}`
+export const feeTotal = fees => (fees || []).reduce((s, f) => s + (Number(f.amount) || 0), 0)
+
+export async function downloadTermsSheet({ candidate, passportNo, sheet }) {
+  const d = sheet.details
+  const logo = await loadLogoDataUrl()
+  const row = (k, v) => `<tr><td class="k">${k}</td><td>${esc(v || 'উল্লেখ নেই')}</td></tr>`
+  const fees = d.fees.map(f => `<tr><td>${esc(f.label)}</td><td>${esc(f.to)}</td><td class="r">${bdt(f.amount)}</td></tr>`).join('')
+  const html = `
+<style>
+  .inv, .inv * { box-sizing: border-box; margin: 0; padding: 0; }
+  .inv { width: 794px; background: #fff; color: #111827; padding: 34px 44px; font-family: 'Noto Sans Bengali', 'Hind Siliguri', Arial, sans-serif; font-size: 12.5px; line-height: 1.45; }
+  .inv .head { display: flex; align-items: center; gap: 14px; border-bottom: 3px solid #C9A24A; padding-bottom: 10px; }
+  .inv .head img { width: 50px; height: 50px; }
+  .inv h1 { font-size: 19px; color: #0B2A5B; }
+  .inv h2 { font-size: 13.5px; color: #0B2A5B; margin: 14px 0 5px; }
+  .inv table { width: 100%; border-collapse: collapse; }
+  .inv td, .inv th { border: 1px solid #D1D5DB; padding: 4px 8px; vertical-align: top; text-align: left; }
+  .inv th { background: #EEF2F8; }
+  .inv .k { width: 210px; color: #4B5563; }
+  .inv .r { text-align: right; white-space: nowrap; }
+  .inv .total td { font-weight: 800; }
+  .inv .say { margin-top: 14px; padding: 10px 12px; border: 1.5px solid #0B2A5B; border-radius: 6px; }
+  .inv .sign { display: flex; gap: 30px; margin-top: 46px; }
+  .inv .sign div { flex: 1; border-top: 1.5px solid #6B7280; padding-top: 5px; text-align: center; font-size: 11.5px; }
+</style>
+<div class="inv">
+  <div class="head">${logo ? `<img src="${logo}" alt=""/>` : ''}<div><h1>চাকরির শর্ত ও খরচের হিসাব</h1><div>${esc(INVOICE_COMPANY.name)} · ${esc(INVOICE_COMPANY.website)}</div></div></div>
+
+  <h2>কর্মী</h2>
+  <table><tbody>${row('নাম', candidate.full_name)}${row('মোবাইল', candidate.phone)}${row('পাসপোর্ট নম্বর', passportNo)}</tbody></table>
+
+  <h2>চাকরি</h2>
+  <table><tbody>
+    ${row('পদ', d.job)}${row('নিয়োগকর্তা', d.employer)}${row('দেশ', d.country)}
+    ${row('মাসিক মূল বেতন', [d.salary, d.currency].filter(Boolean).join(' '))}
+    ${row('দৈনিক কাজের ঘণ্টা', d.hours)}${row('সাপ্তাহিক ছুটি', d.weekly_off)}${row('ওভারটাইম', d.overtime)}
+    ${row('চুক্তির মেয়াদ (মাস)', d.months)}${row('থাকার ব্যবস্থা', d.accommodation)}${row('খাবার', d.food)}
+    ${row('যাতায়াত', d.transport)}${row('চিকিৎসা ও বীমা', d.medical)}${row('বেতন থেকে কর্তন', d.deductions)}
+  </tbody></table>
+
+  <h2>কর্মী যে টাকা দেবেন</h2>
+  <table><thead><tr><th>কিসের জন্য</th><th>কাকে দেবেন</th><th class="r">টাকা</th></tr></thead>
+    <tbody>${fees}<tr class="total"><td colspan="2">সর্বমোট</td><td class="r">${bdt(feeTotal(d.fees))}</td></tr></tbody></table>
+  <table style="margin-top:8px"><tbody>${row('নিয়োগকর্তা যে খরচ দেবেন', d.employer_pays)}${row('ভিসা না হলে টাকা ফেরতের নিয়ম', d.refund)}</tbody></table>
+
+  <div class="say">উপরের সব শর্ত ও খরচ আমাকে বাংলায় পড়ে বুঝিয়ে দেওয়া হয়েছে। আমি রসিদ ছাড়া কোনো টাকা দেব না। এই তালিকার বাইরে কেউ টাকা চাইলে অফিসে জানাব। আমি এই কাগজের একটি কপি পেয়েছি।</div>
+  <div class="sign"><div>কর্মীর স্বাক্ষর ও তারিখ</div><div>প্রতিষ্ঠানের পক্ষে</div><div>সাক্ষী</div></div>
+</div>`
+  const name = String(candidate.full_name || 'worker').replace(/[^\p{L}\p{M}\p{N}]+/gu, '_')
+  downloadPdfBlob(await bodyToPdfBlob(html), `cost-sheet-${name}.pdf`)
+}

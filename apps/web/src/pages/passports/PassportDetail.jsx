@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { safeDelete } from '../../lib/utils'
 import EditPassportModal from './EditPassportModal'
+import PassportHandovers from './PassportHandovers'
+import { expiryLevel } from '../../lib/passportExpiry'
 import { X, ChevronRight, CheckCircle, Circle, Clock, AlertCircle, Pencil, Trash2 } from 'lucide-react'
 import { Spinner } from '../../components/Skeleton'
 
@@ -61,17 +63,13 @@ export default function PassportDetail({ passport: initialPassport, onClose, onU
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   async function handleDelete() {
-    const logsResult = await safeDelete(supabase, 'passport_logs', 'passport_id', passport.id)
-    if (!logsResult.ok) {
-      alert(`Could not remove passport logs: ${logsResult.message}`)
-      return
-    }
     const passportResult = await safeDelete(supabase, 'passports', 'id', passport.id)
     if (!passportResult.ok) { alert(passportResult.message); return }
     onUpdated?.('deleted')
     onClose()
   }
 
+  const expiry = expiryLevel(passport.expiry_date)
   const currentIndex = STATUS_INDEX[passport.status] ?? 0
   const isCompleted = passport.status === 'returned'
   const isCancelled = passport.status === 'cancelled'
@@ -97,6 +95,11 @@ export default function PassportDetail({ passport: initialPassport, onClose, onU
 
   function handleEdited() {
     setShowEdit(false)
+    refresh()
+  }
+
+  function refresh() {
+    fetchLogs()
     supabase.from('passports')
       .select('*, candidates(full_name, phone)')
       .eq('id', passport.id)
@@ -232,6 +235,16 @@ export default function PassportDetail({ passport: initialPassport, onClose, onU
               </div>
             ))}
           </div>
+
+          {expiry && (
+            <div role="alert" className={`rounded-2xl p-4 text-sm font-semibold border ${expiry === 'soon' ? 'bg-amber-500/10 border-amber-500/30 text-amber-400' : 'bg-red-500/10 border-red-500/30 text-red-400'}`}>
+              {expiry === 'expired' && 'This passport has expired.'}
+              {expiry === 'urgent' && 'Expires within 6 months. Renew before applying for a visa.'}
+              {expiry === 'soon' && 'Expires within 9 months. Plan the renewal.'}
+            </div>
+          )}
+
+          <PassportHandovers passport={passport} onRecorded={refresh} />
 
           <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
             <div className="px-4 py-3 border-b border-slate-800">
