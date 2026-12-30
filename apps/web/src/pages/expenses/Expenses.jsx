@@ -1,4 +1,7 @@
+import ReceiptField from '../../components/ReceiptField'
+import { uploadReceipt } from '../../lib/receipts'
 import Paged from '../../components/Paged'
+import { useAuth } from '../../hooks/useAuth'
 import PropTypes from 'prop-types'
 import { useEffect, useState, useCallback } from 'react'
 import { supabase } from '../../lib/supabase'
@@ -17,6 +20,8 @@ function AddExpenseModal({ onClose, onSaved }) {
   const [vendors, setVendors] = useState([])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [receipt, setReceipt] = useState(null)
+  const { profile } = useAuth()
   const set = (k,v) => setForm(p=>({...p,[k]:v}))
   const vendorRequired = VENDOR_REQUIRED.includes(form.category)
 
@@ -37,8 +42,11 @@ function AddExpenseModal({ onClose, onSaved }) {
   async function handleSave() {
     if (!form.description || !form.amount) { setError('Description and amount required'); return }
     if (vendorRequired && !form.vendor_id) { setError('Choose a vendor. If it is not listed, add it on the Vendors page first.'); return }
+    if (profile?.role !== 'owner' && !receipt) { setError('Attach the receipt'); return }
     setSaving(true)
-    const { error: err } = await supabase.from('expenses').insert({ ...form, amount: Number.parseFloat(form.amount), vendor_id: form.vendor_id||null, candidate_id: form.candidate_id||null, reference_no: form.reference_no||null, payee_name: form.payee_name||null })
+    const up = await uploadReceipt(receipt)
+    if (up.error) { setError(up.error); setSaving(false); return }
+    const { error: err } = await supabase.from('expenses').insert({ receipt_path: up.path, ...form, amount: Number.parseFloat(form.amount), vendor_id: form.vendor_id||null, candidate_id: form.candidate_id||null, reference_no: form.reference_no||null, payee_name: form.payee_name||null })
     if (err) { setError(err.message); setSaving(false); return }
     onSaved()
   }
@@ -108,6 +116,7 @@ function AddExpenseModal({ onClose, onSaved }) {
               </select>
             </label>
           )}
+          <ReceiptField onChange={setReceipt} />
           <button onClick={handleSave} disabled={saving} className="w-full bg-gradient-to-r from-rose-500 to-pink-600 text-white py-3 rounded-xl font-bold text-sm mt-1 disabled:opacity-50">
             {saving ? 'Saving…' : 'Save Expense'}
           </button>

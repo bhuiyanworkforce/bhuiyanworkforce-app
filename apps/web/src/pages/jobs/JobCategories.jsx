@@ -18,7 +18,7 @@ export default function JobCategories() {
   const { profile } = useAuth()
   const isAgent = profile?.role === 'agent'
   const canAdd  = !isAgent
-  const canDelete = ['owner', 'manager'].includes(profile?.role)
+  const canDelete = profile?.role === 'owner'
 
   const [categories, setCategories]       = useState([])
   const [selected, setSelected]           = useState(null)

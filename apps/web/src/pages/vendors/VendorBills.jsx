@@ -1,4 +1,7 @@
+import ReceiptField from '../../components/ReceiptField'
+import { uploadReceipt } from '../../lib/receipts'
 import Paged from '../../components/Paged'
+import { useAuth } from '../../hooks/useAuth'
 import PropTypes from 'prop-types'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
@@ -13,7 +16,8 @@ const emptyBill = { bill_date: today(), category: 'medical', description: '', am
 export default function VendorBills({ vendorId, onPaid }) {
   const [bills, setBills] = useState([])
   const [bill, setBill] = useState(null)   // new bill form
-  const [pay, setPay] = useState(null)     // { id, amount, method }
+  const [pay, setPay] = useState(null)     // { id, amount, method, receipt }
+  const { profile } = useAuth()
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
@@ -39,9 +43,14 @@ export default function VendorBills({ vendorId, onPaid }) {
     save(supabase.from('vendor_bills').insert({ ...bill, vendor_id: vendorId, amount: Number(bill.amount), bill_no: bill.bill_no || null }), () => setBill(null))
   }
 
-  function payBill(b) {
+  async function payBill(b) {
     if (!(Number(pay.amount) > 0)) { setError('Enter the amount paid'); return }
+    if (profile?.role !== 'owner' && !pay.receipt) { setError('Attach the receipt'); return }
+    setSaving(true); setError('')
+    const up = await uploadReceipt(pay.receipt)
+    if (up.error) { setSaving(false); setError(up.error); return }
     save(supabase.from('expenses').insert({
+      receipt_path: up.path,
       date: today(), category: b.category, vendor_id: vendorId, bill_id: b.id,
       description: `Bill payment - ${b.description}`, amount: Number(pay.amount), payment_method: pay.method,
     }), () => { setPay(null); onPaid() })
@@ -83,13 +92,14 @@ export default function VendorBills({ vendorId, onPaid }) {
               : <span className="text-emerald-400 text-sm font-bold flex-none">Paid</span>}
           </div>
           {pay?.id === b.id && (
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <input type="number" min="0" aria-label="Amount paid" value={pay.amount} onChange={e => setPay({ ...pay, amount: e.target.value })} className={INPUT + ' w-full min-w-0'} />
               <select aria-label="Payment method" value={pay.method} onChange={e => setPay({ ...pay, method: e.target.value })} className={INPUT}>
                 <option value="cash">Cash</option>
                 <option value="bank">Bank Transfer</option>
                 <option value="mobile">Mobile Banking</option>
               </select>
+              <ReceiptField onChange={file => setPay(p => ({ ...p, receipt: file }))} />
               <button type="button" onClick={() => payBill(b)} disabled={saving} className={BUTTON}>Save</button>
             </div>
           )}

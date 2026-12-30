@@ -44,7 +44,7 @@ export default function CandidateDetail({ candidate: initialCandidate, onClose, 
   const { profile } = useAuth()
   // Assistants can upload and view documents but not delete them (the database
   // also blocks it; this just hides the button).
-  const canDeleteDocs = profile?.role === 'owner' || profile?.role === 'manager'
+  const canDeleteDocs = profile?.role === 'owner'
   const [candidate, setCandidate]         = useState(initialCandidate)
   const [passports, setPassports]         = useState([])
   const [invoices, setInvoices]           = useState([])

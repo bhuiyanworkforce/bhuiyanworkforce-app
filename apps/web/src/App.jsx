@@ -133,6 +133,7 @@ const JobCategories    = lazyWithRetry(() => import('./pages/jobs/JobCategories'
 const Checklists       = lazyWithRetry(() => import('./pages/checklists/Checklists'),       'checklists')
 const StuckList        = lazyWithRetry(() => import('./pages/stuck/StuckList'),              'stuck')
 const Profit           = lazyWithRetry(() => import('./pages/profit/Profit'),                 'profit')
+const Receipts         = lazyWithRetry(() => import('./pages/receipts/Receipts'),             'receipts')
 const RecycleBin       = lazyWithRetry(() => import('./pages/recyclebin/RecycleBin'),         'recycle-bin')
 const VerifyInvoice       = lazyWithRetry(() => import('./pages/verify/VerifyInvoice'),         'verify-invoice')
 const WorkerStatus     = lazyWithRetry(() => import('./pages/status/WorkerStatus'),           'worker-status')
@@ -200,6 +201,7 @@ export default function App() {
               <Route path="job-match" element={<JobMatch />} />
               <Route path="follow-ups" element={<FollowUps />} />
               <Route path="profit"     element={<Profit />} />
+              <Route path="receipts"   element={<Receipts />} />
               <Route path="recycle-bin" element={<RecycleBin />} />
             </Route>
           </Routes>

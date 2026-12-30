@@ -17,7 +17,7 @@ export default function JobMatch() {
 
   useEffect(() => {
     fetchAll((a, b) => supabase.from('candidates')
-      .select('id, full_name, phone, status, trade_category, specific_role, preferred_countries, passport_expiry, job_categories(name)')
+      .select('id, full_name, phone, status, trade_category, specific_role, preferred_countries, passport_expiry, job_categories(name), visa_applications(status)')
       .is('archived_at', null).order('created_at').order('id').range(a, b))
       .then(setRows).catch(e => setError(e.message))
   }, [])
@@ -28,6 +28,7 @@ export default function JobMatch() {
   const prefers = c => country.trim() && [].concat(c.preferred_countries ?? []).some(x => has(x, country))
   const matches = !trade.trim() ? [] : (rows ?? [])
     .filter(c => !['placed', 'traveling', 'rejected'].includes(c.status))
+    .filter(c => !(c.visa_applications ?? []).some(v => !['rejected', 'cancelled'].includes(v.status)))
     .filter(c => [c.job_categories?.name, c.trade_category, c.specific_role].some(v => has(v, trade)))
     .filter(c => c.passport_expiry && c.passport_expiry >= minDate)
     .sort((a, b) => Number(!!prefers(b)) - Number(!!prefers(a)))

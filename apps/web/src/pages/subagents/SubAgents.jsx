@@ -1,3 +1,4 @@
+import ManagerSubAgents from './ManagerSubAgents'
 import { useAuth } from '../../hooks/useAuth'
 import Paged from '../../components/Paged'
 import { useEffect, useState } from 'react'
@@ -185,7 +186,12 @@ function SubAgentsView() {
   )
 }
 
-export default function SubAgents() {
+export default function SubAgentsPage() {
+  const { profile } = useAuth()
+  return profile?.role === 'manager' ? <ManagerSubAgents /> : <SubAgentsFull />
+}
+
+function SubAgentsFull() {
   const { profile } = useAuth()
   if (!profile) return null
   if (profile.role !== 'owner') return <p className="text-slate-500 py-12 text-center">Owner only.</p>

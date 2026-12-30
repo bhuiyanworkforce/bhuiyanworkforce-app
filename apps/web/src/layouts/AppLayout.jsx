@@ -22,24 +22,25 @@ const NAV = [
   { to: 'job-match', label: 'Job Matching', icon: Target, group: 'core' },
   { to: 'job-categories', label: 'Job Categories', icon: Briefcase, group: 'core' },
   { to: 'checklists', label: 'Checklists', icon: ClipboardList, group: 'core' },
-  { to: 'sub-agents', label: 'Sub Agents', icon: UserCircle, group: 'core', ownerOnly: true },
+  { to: 'sub-agents', label: 'Sub Agents', icon: UserCircle, group: 'core' },
   // Owner-only: international intermediary partners and direct employers.
   // Hidden from managers/assistants/sub-agents here in the UI, and enforced
   // for real by RLS (auth.is_owner()) on the agents/employers tables —
   // this nav filter is a convenience, not the security boundary.
   { to: 'agents', label: 'Agents', icon: Globe, group: 'core', ownerOnly: true },
-  { to: 'employers', label: 'Employers', icon: Handshake, group: 'core', ownerOnly: true },
-  { to: 'employer-leads', label: 'Employer Leads', icon: Target, group: 'core', ownerOnly: true },
+  { to: 'employers', label: 'Employers', icon: Handshake, group: 'core' },
+  { to: 'employer-leads', label: 'Employer Leads', icon: Target, group: 'core' },
   { to: 'employees', label: 'Employees', icon: Briefcase, group: 'core', ownerOnly: true },
   { to: 'users', label: 'Users', icon: Shield, group: 'core', ownerOnly: true },
   { to: 'accounts', label: 'Accounts', icon: Wallet, group: 'finance' },
-  { to: 'expenses', label: 'Expenses', icon: TrendingDown, group: 'finance', ownerOnly: true },
-  { to: 'vendors', label: 'Vendors', icon: Building2, group: 'finance', ownerOnly: true },
+  { to: 'expenses', label: 'Expenses', icon: TrendingDown, group: 'finance' },
+  { to: 'vendors', label: 'Vendors', icon: Building2, group: 'finance' },
+  { to: 'receipts', label: 'Receipts', icon: ClipboardList, group: 'finance', ownerOnly: true },
   { to: 'payroll', label: 'Payroll', icon: CreditCard, group: 'finance', ownerOnly: true },
   { to: 'cheques', label: 'Cheques', icon: DollarSign, group: 'finance' },
   { to: 'refunds', label: 'Refunds', icon: RotateCcw, group: 'finance' },
   { to: 'profit', label: 'Profit', icon: PiggyBank, group: 'finance', ownerOnly: true },
-  { to: 'reports', label: 'Reports', icon: BarChart2, group: 'analytics' },
+  { to: 'reports', label: 'Reports', icon: BarChart2, group: 'analytics', ownerOnly: true },
   { to: 'audit-log', label: 'Audit Log', icon: ClipboardList, group: 'analytics', ownerOnly: true },
   { to: 'recycle-bin', label: 'Recycle Bin', icon: Trash2, group: 'analytics', ownerOnly: true },
 ];
@@ -85,7 +86,7 @@ export default function AppLayout() {
   const ownerCoreNav    = NAV.filter(n => n.group === 'core')
   const managerCoreNav  = NAV.filter(n => n.group === 'core' && !n.ownerOnly)
   const agentNav        = NAV.filter(n => n.to === 'candidates')
-  const assistantNav    = NAV.filter(n => ['dashboard', 'candidates', 'passports', 'visa', 'stuck', 'follow-ups'].includes(n.to))
+  const assistantNav    = NAV.filter(n => ['dashboard', 'candidates', 'passports', 'visa', 'stuck', 'follow-ups', 'job-match', 'job-matching'].includes(n.to))
   const agentBottom     = BOTTOM_NAV.filter(n => n.to === 'candidates')
   const assistantBottom = BOTTOM_NAV.filter(n => ['dashboard', 'candidates', 'passports', 'visa'].includes(n.to))
 

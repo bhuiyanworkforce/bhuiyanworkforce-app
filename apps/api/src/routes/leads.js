@@ -70,7 +70,7 @@ async function getOwner(c) {
     .single()
 
   if (profileErr || !profile) return { status: 401, error: 'Profile not found' }
-  if (profile.role !== 'owner') return { status: 403, error: 'Forbidden' }
+  if (!['owner', 'manager'].includes(profile.role)) return { status: 403, error: 'Forbidden' }
 
   return { profile }
 }

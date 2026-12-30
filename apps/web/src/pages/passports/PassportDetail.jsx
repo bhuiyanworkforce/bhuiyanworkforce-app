@@ -63,7 +63,7 @@ export default function PassportDetail({ passport: initialPassport, onClose, onU
   const [showEdit, setShowEdit] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const { profile } = useAuth()
-  const canDelete = ['owner', 'manager'].includes(profile?.role)
+  const canDelete = profile?.role === 'owner'
 
   async function handleDelete() {
     const passportResult = await safeDelete(supabase, 'passports', 'id', passport.id)

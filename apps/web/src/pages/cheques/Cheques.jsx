@@ -1,3 +1,5 @@
+import ReceiptField from '../../components/ReceiptField'
+import { uploadReceipt } from '../../lib/receipts'
 import { useAuth } from '../../hooks/useAuth'
 import Paged from '../../components/Paged'
 import PropTypes from 'prop-types'
@@ -21,8 +23,10 @@ function AddChequeModal({ onClose, onSaved }) {
   const [targets, setTargets] = useState([])   // what a payable cheque will settle
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [receipt, setReceipt] = useState(null)
   const set = (k,v) => setForm(p=>({...p,[k]:v}))
   const { profile } = useAuth()
+  const canPay = profile?.role === 'owner'
   // Sub agent payments are the owner's alone.
   const reasons = CHEQUE_REASONS[form.type].filter(r => profile?.role === 'owner' || !['sub_agent', 'payroll'].includes(r.link))
   const reasonDef = reasons.find(r => r.key === form.reason_category) || reasons[0]
@@ -85,8 +89,12 @@ function AddChequeModal({ onClose, onSaved }) {
     if (linkType === 'invoice' && !form.invoice_id) { setError('Choose the invoice this cheque pays'); return }
     if (linkType && linkType !== 'invoice' && !form.linked_id) { setError('Choose what this cheque pays'); return }
     if (vendorRequired && !form.vendor_id) { setError('Choose the vendor this cheque pays'); return }
+    if (profile?.role !== 'owner' && !receipt) { setError('Attach a photo of the cheque or receipt'); return }
     setSaving(true)
+    const up = await uploadReceipt(receipt)
+    if (up.error) { setError(up.error); setSaving(false); return }
     const { error: err } = await supabase.from('cheques').insert({
+      receipt_path: up.path,
       cheque_no: form.cheque_no, type: form.type, party_name: form.party_name,
       amount: Number.parseFloat(form.amount), due_date: form.due_date,
       issue_date: form.issue_date||null, notes: form.notes||null, bank_name: form.bank_name||null,
@@ -113,7 +121,7 @@ function AddChequeModal({ onClose, onSaved }) {
           <label className="flex flex-col gap-1">
             <span className="text-xs text-slate-500 font-semibold">Type</span>
             <div className="grid grid-cols-2 gap-2">
-              {['receivable','payable'].map(t=>(
+              {(canPay ? ['receivable','payable'] : ['receivable']).map(t=>(
                 <button key={t} onClick={()=>pickType(t)} className={`py-2.5 rounded-xl text-sm font-bold capitalize transition-colors ${form.type===t?'bg-indigo-500 text-white':'bg-slate-800 text-slate-400'}`}>{t}</button>
               ))}
             </div>
@@ -196,6 +204,7 @@ function AddChequeModal({ onClose, onSaved }) {
             <span className="text-xs text-slate-500 font-semibold">Notes</span>
             <input value={form.notes} onChange={e=>set('notes',e.target.value)} placeholder="Optional" className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-slate-100 placeholder-slate-600 focus:outline-none focus:border-indigo-500"/>
           </label>
+          <ReceiptField onChange={setReceipt} />
           <button onClick={handleSave} disabled={saving} className="w-full bg-gradient-to-r from-indigo-500 to-violet-600 text-white py-3 rounded-xl font-bold text-sm mt-1 disabled:opacity-50">
             {saving ? 'Saving…' : 'Add Cheque'}
           </button>

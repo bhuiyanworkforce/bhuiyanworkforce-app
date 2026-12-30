@@ -1,3 +1,6 @@
+import ReceiptField from '../../components/ReceiptField'
+import { uploadReceipt } from '../../lib/receipts'
+import { useAuth } from '../../hooks/useAuth'
 import PropTypes from 'prop-types'
 import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
@@ -29,6 +32,8 @@ export default function InvoiceDetail({ invoice: initialInvoice, onClose, onUpda
   const [editForm, setEditForm] = useState({ due_date: initialInvoice.due_date || '', notes: initialInvoice.notes || '' })
   const [editItems, setEditItems] = useState([])
   const [payForm, setPayForm] = useState({ amount: '', method: 'cash', notes: '' })
+  const [receipt, setReceipt] = useState(null)
+  const { profile } = useAuth()
   const [paying, setPaying] = useState(false)
   const [pdfBusy, setPdfBusy] = useState(false)
   const [people, setPeople] = useState({}) // profile id → { full_name, role }
@@ -96,6 +101,7 @@ export default function InvoiceDetail({ invoice: initialInvoice, onClose, onUpda
     const amount = Number.parseFloat(payForm.amount)
     if (!amount || amount <= 0) return alert('Enter a valid amount')
     if (amount > remaining + 0.01) return alert(`Max payable is ৳${remaining.toLocaleString()}`)
+    if (profile?.role !== 'owner' && !receipt) return alert('Attach the receipt')
     setPaying(true)
     const { data: { session } } = await supabase.auth.getSession()
     const user = session?.user
@@ -104,7 +110,10 @@ export default function InvoiceDetail({ invoice: initialInvoice, onClose, onUpda
       setPaying(false)
       return
     }
+    const up = await uploadReceipt(receipt)
+    if (up.error) { alert(up.error); setPaying(false); return }
     const { data: pay, error } = await supabase.from('payments').insert({
+      receipt_path: up.path,
       invoice_id: invoice.id,
       amount,
       method: payForm.method,
@@ -145,6 +154,7 @@ export default function InvoiceDetail({ invoice: initialInvoice, onClose, onUpda
     setInvoice(prev => ({ ...prev, status: newStatus || prev.status, receipt_no: receiptNo || prev.receipt_no }))
     setShowPayment(false)
     setPayForm({ amount: '', method: 'cash', notes: '' })
+    setReceipt(null)
     setPaying(false)
     onUpdated(newStatus || invoice.status, receiptNo)
   }
@@ -442,8 +452,9 @@ export default function InvoiceDetail({ invoice: initialInvoice, onClose, onUpda
                 <input id="pay-notes" value={payForm.notes} onChange={e => setPayForm(p => ({...p, notes: e.target.value}))} placeholder="Optional"
                   className="bg-slate-800 border border-slate-700 text-slate-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-indigo-500"/>
               </div>
+              <ReceiptField onChange={setReceipt} />
               <div className="flex gap-3 mt-1">
-                <button onClick={() => setShowPayment(false)} className="flex-1 border border-slate-700 text-slate-300 rounded-xl py-2.5 text-sm font-semibold">Cancel</button>
+                <button onClick={() => { setShowPayment(false); setReceipt(null) }} className="flex-1 border border-slate-700 text-slate-300 rounded-xl py-2.5 text-sm font-semibold">Cancel</button>
                 <button onClick={recordPayment} disabled={paying}
                   className="flex-1 bg-emerald-600 text-white rounded-xl py-2.5 text-sm font-bold disabled:opacity-50">
                   {paying ? 'Saving…' : 'Record'}

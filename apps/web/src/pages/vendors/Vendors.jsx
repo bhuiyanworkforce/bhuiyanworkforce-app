@@ -1,4 +1,5 @@
 import Paged from '../../components/Paged'
+import { useAuth } from '../../hooks/useAuth'
 import PropTypes from 'prop-types'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
@@ -182,6 +183,8 @@ VendorDetail.propTypes = {
 }
 
 export default function Vendors() {
+  const { profile } = useAuth()
+  const isOwner = profile?.role === 'owner'
   const [vendors, setVendors] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -287,7 +290,7 @@ export default function Vendors() {
                     {v.total_spent > 0 && <p className="text-amber-400 text-sm font-bold flex-none">৳{Number.parseFloat(v.total_spent).toLocaleString()}</p>}
                     <ChevronRight size={16} className="text-slate-600 flex-none"/>
                   </button>
-                  {confirmDelete === v.id ? (
+                  {!isOwner ? null : confirmDelete === v.id ? (
                     <div className="flex flex-col items-end gap-1 flex-none">
                       <button onClick={() => handleDelete(v.id)} className="text-xs bg-red-500/20 text-red-400 px-2 py-0.5 rounded-full font-semibold">Delete</button>
                       <button onClick={() => setConfirmDelete(null)} className="text-xs text-slate-600 px-2 py-0.5">Cancel</button>

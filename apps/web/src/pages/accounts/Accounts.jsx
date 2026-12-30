@@ -1,3 +1,4 @@
+import { useAuth } from '../../hooks/useAuth'
 import { fetchAll } from '../../lib/fetchAll'
 import Paged from '../../components/Paged'
 import { useEffect, useState, useCallback } from 'react'
@@ -37,6 +38,7 @@ function isOverdue(inv) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export default function Accounts() {
+  const showTotals = useAuth().profile?.role === 'owner'
   const location = useLocation()
   const [invoices, setInvoices] = useState([])
   const [loading, setLoading] = useState(true)
@@ -231,12 +233,12 @@ export default function Accounts() {
             <AlertTriangle size={18} className="text-red-400 flex-none" />
             <div className="flex-1">
               <p className="text-red-400 text-sm font-bold">{overdue.length} overdue invoice{overdue.length > 1 ? 's' : ''}</p>
-              <p className="text-slate-500 text-xs">past due · ৳{overdueTotal.toLocaleString()}</p>
+              <p className="text-slate-500 text-xs">past due{showTotals && ` · ৳${overdueTotal.toLocaleString()}`}</p>
             </div>
           </button>
         )}
 
-        <div className="grid grid-cols-2 gap-3">
+        {showTotals && <div className="grid grid-cols-2 gap-3">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
             <p className="text-xs text-slate-500 font-semibold uppercase tracking-wider mb-1">Total Received</p>
             <p className="text-xl font-extrabold text-emerald-400">৳{totals.paid.toLocaleString()}</p>
@@ -245,7 +247,7 @@ export default function Accounts() {
             <p className="text-xs text-slate-500 font-semibold uppercase tracking-wider mb-1">Outstanding</p>
             <p className="text-xl font-extrabold text-red-400">৳{totals.unpaid.toLocaleString()}</p>
           </div>
-        </div>
+        </div>}
 
         <div className="flex gap-2 overflow-x-auto pb-1">
           {['all', 'unpaid', 'partial', 'overdue', 'paid'].map(key => (

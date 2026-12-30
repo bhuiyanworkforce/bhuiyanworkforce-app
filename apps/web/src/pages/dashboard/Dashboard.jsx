@@ -25,7 +25,7 @@ export default function Dashboard() {
   const isAgent     = profile?.role === 'agent'
   const isAssistant = profile?.role === 'assistant'
   // Both agent and assistant cannot see financial data
-  const hideFinance = isAgent || isAssistant
+  const hideFinance = isAgent || isAssistant || profile?.role === 'manager'
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -195,7 +195,7 @@ export default function Dashboard() {
       )}
 
       {/* Employer leads — owner only (the table is also owner-only under RLS) */}
-      {profile?.role === 'owner' && <LeadsDueCard />}
+      {['owner', 'manager'].includes(profile?.role) && <LeadsDueCard />}
 
       {!isAgent && <VisaAlertsCard />}
       {!isAgent && <DueAlertsCard />}

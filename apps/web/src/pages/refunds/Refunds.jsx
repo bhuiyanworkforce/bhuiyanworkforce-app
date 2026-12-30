@@ -1,3 +1,4 @@
+import { useAuth } from '../../hooks/useAuth'
 import Paged from '../../components/Paged'
 import PropTypes from 'prop-types'
 import { useState, useEffect } from 'react'
@@ -140,6 +141,7 @@ AddRefundModal.propTypes = {
 }
 
 function RefundDetail({ refund: initial, onClose, onUpdated }) {
+  const canPay = useAuth().profile?.role === 'owner'
   const [refund, setRefund] = useState(initial)
   const [updating, setUpdating] = useState(false)
   const [updateError, setUpdateError] = useState('')
@@ -196,13 +198,13 @@ function RefundDetail({ refund: initial, onClose, onUpdated }) {
             </div>
           </div>
         </div>
-        {refund.status === 'pending' && (
+        {canPay && refund.status === 'pending' && (
           <div className="flex flex-col gap-3">
             <button onClick={() => updateStatus('approved')} disabled={updating} className="w-full bg-gradient-to-r from-indigo-500 to-violet-600 text-white font-bold py-3.5 rounded-2xl disabled:opacity-50">✓ Approve Refund</button>
             <button onClick={() => updateStatus('paid')} disabled={updating} className="w-full bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-bold py-3 rounded-2xl disabled:opacity-50">Mark as Paid</button>
           </div>
         )}
-        {refund.status === 'approved' && (
+        {canPay && refund.status === 'approved' && (
           <button onClick={() => updateStatus('paid')} disabled={updating} className="w-full bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-bold py-3.5 rounded-2xl disabled:opacity-50">✓ Mark as Paid</button>
         )}
         {refund.status === 'paid' && (
