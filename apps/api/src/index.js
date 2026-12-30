@@ -16,7 +16,7 @@ app.use('*', cors({
   allowHeaders: ['Content-Type', 'Authorization'],
 }))
 
-app.get('/', (c) => c.json({ status: 'ok', app: 'AgencyOS API', version: '1.0.0' }))
+app.get('/', (c) => c.json({ status: 'ok', app: 'Bhuiyan Books API', version: '1.0.0' }))
 app.get('/api/v1/health', (c) => c.json({ status: 'healthy' }))
 
 app.route('/api/v1/notifications', notifications)

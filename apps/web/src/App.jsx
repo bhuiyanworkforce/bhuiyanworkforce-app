@@ -137,6 +137,7 @@ const RecycleBin       = lazyWithRetry(() => import('./pages/recyclebin/RecycleB
 const VerifyInvoice       = lazyWithRetry(() => import('./pages/verify/VerifyInvoice'),         'verify-invoice')
 const WorkerStatus     = lazyWithRetry(() => import('./pages/status/WorkerStatus'),           'worker-status')
 const FollowUps        = lazyWithRetry(() => import('./pages/followups/FollowUps'),           'follow-ups')
+const JobMatch         = lazyWithRetry(() => import('./pages/jobs/JobMatch'),                'job-match')
 const Login            = lazyWithRetry(() => import('./pages/auth/Login'),                  'login')
 
 function PageSpinner() {
@@ -196,6 +197,7 @@ export default function App() {
               <Route path="job-categories" element={<JobCategories />} />
               <Route path="checklists" element={<Checklists />} />
               <Route path="stuck"      element={<StuckList />} />
+              <Route path="job-match" element={<JobMatch />} />
               <Route path="follow-ups" element={<FollowUps />} />
               <Route path="profit"     element={<Profit />} />
               <Route path="recycle-bin" element={<RecycleBin />} />

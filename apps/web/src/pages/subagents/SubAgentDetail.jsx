@@ -109,7 +109,12 @@ export default function SubAgentDetail({ subAgent, onClose }) {
   const commission = (paidTotal * (Number.parseFloat(subAgent.commission_rate) || 0)) / 100
   const unpaidTotal = invoices.filter(i => i.status === 'unpaid').reduce((s, i) => s + Number.parseFloat(i.total || 0), 0)
   const totalPaidOut = payouts.reduce((s, p) => s + Number.parseFloat(p.amount || 0), 0)
-  const commissionOwed = commission - totalPaidOut
+  const [payrollCommission, setPayrollCommission] = useState(0)
+  useEffect(() => {
+    supabase.from('payroll').select('commission_amount').eq('sub_agent_id', subAgent.id).neq('status', 'cancelled')
+      .then(({ data }) => setPayrollCommission((data || []).reduce((s, p) => s + Number(p.commission_amount || 0), 0)))
+  }, [subAgent.id])
+  const commissionOwed = commission - totalPaidOut - payrollCommission
 
   return (
     <div className="fixed inset-0 z-50 bg-[#050D1A] overflow-y-auto">

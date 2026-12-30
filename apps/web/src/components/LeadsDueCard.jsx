@@ -7,7 +7,7 @@ import { fetchAll } from '../lib/fetchAll'
 // Owner-only dashboard panel. The data is also protected by RLS on employer_leads;
 // the caller decides whether to render it.
 function todayISO() {
-  return new Date().toISOString().slice(0, 10)
+  return new Date().toLocaleDateString('en-CA')
 }
 
 export default function LeadsDueCard() {

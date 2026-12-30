@@ -12,7 +12,7 @@ import { ListSkeleton } from '../../components/Skeleton'
 const VENDOR_REQUIRED = ['embassy_fee', 'medical', 'travel']
 
 function AddExpenseModal({ onClose, onSaved }) {
-  const [form, setForm] = useState({ date: new Date().toISOString().slice(0,10), category:'other', payee_name:'', description:'', amount:'', payment_method:'cash', reference_no:'', vendor_id:'', candidate_id:'' })
+  const [form, setForm] = useState({ date: new Date().toLocaleDateString('en-CA'), category:'other', payee_name:'', description:'', amount:'', payment_method:'cash', reference_no:'', vendor_id:'', candidate_id:'' })
   const [candidates, setCandidates] = useState([])
   const [vendors, setVendors] = useState([])
   const [saving, setSaving] = useState(false)

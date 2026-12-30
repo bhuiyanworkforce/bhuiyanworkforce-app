@@ -38,7 +38,7 @@ export function formatBDT(value, decimals = 0) {
 
 /** Today's date as a yyyy-mm-dd string (for date input default values) */
 export function todayISO() {
-  return new Date().toISOString().slice(0, 10)
+  return new Date().toLocaleDateString('en-CA')
 }
 
 // ─── Safe delete helper ────────────────────────────────────────────────────────

@@ -14,7 +14,7 @@ const STATUS_COLOR = { pending:'bg-amber-500/15 text-amber-400', cleared:'bg-eme
 const TYPE_COLOR   = { receivable:'bg-blue-500/15 text-blue-400', payable:'bg-rose-500/15 text-rose-400' }
 
 function AddChequeModal({ onClose, onSaved }) {
-  const [form, setForm] = useState({ cheque_no:'', type:'receivable', party_name:'', bank_name:'', amount:'', issue_date:'', due_date: new Date().toISOString().slice(0,10), notes:'', reason_category:'invoice', reason:'', invoice_id:'', linked_id:'', vendor_id:'', bill_id:'' })
+  const [form, setForm] = useState({ cheque_no:'', type:'receivable', party_name:'', bank_name:'', amount:'', issue_date:'', due_date: new Date().toLocaleDateString('en-CA'), notes:'', reason_category:'invoice', reason:'', invoice_id:'', linked_id:'', vendor_id:'', bill_id:'' })
   const [vendors, setVendors] = useState([])
   const [bills, setBills] = useState([])
   const [invoices, setInvoices] = useState([])

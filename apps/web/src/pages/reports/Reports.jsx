@@ -28,7 +28,7 @@ async function runFullBackup(supabaseClient) {
 function exportCSV(rows, filename) {
   if (!rows.length) return
   // The leading BOM makes Excel read Bengali text correctly.
-  downloadFile('\uFEFF' + toCSV(rows), `${filename}-${new Date().toISOString().split('T')[0]}.csv`, 'text/csv;charset=utf-8')
+  downloadFile('\uFEFF' + toCSV(rows), `${filename}-${new Date().toLocaleDateString('en-CA')}.csv`, 'text/csv;charset=utf-8')
 }
 
 async function exportInvoicesCSV() {

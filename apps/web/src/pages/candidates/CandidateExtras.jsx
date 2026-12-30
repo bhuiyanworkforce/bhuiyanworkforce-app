@@ -2,6 +2,7 @@ import PropTypes from 'prop-types'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { downloadTermsSheet, feeTotal } from '../../lib/termsPdf'
+import { whatsappUrl } from '../../lib/utils'
 import { qrDataUrl } from '../../lib/qr'
 import { downloadQrCard } from '../../lib/qrDownload'
 
@@ -153,6 +154,10 @@ export default function CandidateExtras({ candidate, role }) {
           {!phoneOk && <p className="text-amber-400 text-xs">Add the worker&apos;s phone number first.</p>}
           {link?.fail_count >= 5 && <p className="text-red-400 text-xs">Locked after 5 wrong tries. Make a new code.</p>}
           <div className="flex flex-wrap gap-2">
+            {link?.enabled && whatsappUrl(candidate.phone) && (
+              <a className={button} target="_blank" rel="noopener noreferrer"
+                href={`${whatsappUrl(candidate.phone)}?text=${encodeURIComponent(`আপনার আবেদনের বর্তমান অবস্থা দেখুন: ${statusUrl}\nআপনার ফোন নম্বরের শেষ ৪টি সংখ্যা দিন। - Bhuiyan Workforce`)}`}>Send on WhatsApp</a>
+            )}
             {link?.enabled && <button type="button" className={button} onClick={() => setShowQr(v => !v)}>{showQr ? 'Hide QR' : 'Show QR'}</button>}
             <button type="button" className={button} disabled={busy || !phoneOk} onClick={newLink}>{link ? 'New code' : 'Create code'}</button>
             {link?.enabled && (

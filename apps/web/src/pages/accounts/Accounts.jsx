@@ -80,7 +80,7 @@ export default function Accounts() {
         .order('id')
 
       if (currentFilter === 'overdue') {
-        const today = new Date().toISOString().split('T')[0]
+        const today = new Date().toLocaleDateString('en-CA')
         q = q.lt('due_date', today).not('status', 'in', '("paid","cancelled")')
       } else if (currentFilter !== 'all') {
         q = q.eq('status', currentFilter)

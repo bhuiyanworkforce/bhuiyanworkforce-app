@@ -73,7 +73,7 @@ export default function Dashboard() {
           .order('changed_at', { ascending: false }).limit(6),
         hideFinance ? Promise.resolve({ data: [], error: null }) : supabase.from('cheques').select('amount, type, status').limit(500),
         hideFinance ? Promise.resolve({ data: [], error: null }) : supabase.from('expenses').select('amount').gte('date',
-          new Date(new Date(nowMs).getFullYear(), new Date(nowMs).getMonth(), 1).toISOString().split('T')[0]),
+          new Date(new Date(nowMs).getFullYear(), new Date(nowMs).getMonth(), 1).toLocaleDateString('en-CA')),
         // All-time money received, refunds paid and expenses (computed in the database)
         hideFinance ? Promise.resolve({ data: null, error: null }) : supabase.rpc('finance_summary'),
       ])

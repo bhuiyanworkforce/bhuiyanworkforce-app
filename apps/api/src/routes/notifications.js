@@ -62,7 +62,7 @@ app.post('/send', async (c) => {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        from: 'AgencyOS <noreply@bhuiyanworkforce.com>',
+        from: 'Bhuiyan Books <noreply@bhuiyanworkforce.com>',
         to: [to],
         subject,
         html: htmlBody,

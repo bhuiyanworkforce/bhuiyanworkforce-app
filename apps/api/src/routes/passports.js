@@ -91,7 +91,7 @@ async function sendEmail(env, { to, subject, html }) {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: 'AgencyOS <noreply@bhuiyanworkforce.com>', to: [to], subject, html }),
+      body: JSON.stringify({ from: 'Bhuiyan Books <noreply@bhuiyanworkforce.com>', to: [to], subject, html }),
     })
     if (!res.ok) {
       const body = await res.text().catch(() => '(unreadable)')
@@ -195,7 +195,7 @@ app.post('/status-update', async (c) => {
             <p><strong>Passport No:</strong> ${escHtml(current.passport_no)}</p>
             <p><strong>New Status:</strong> ${escHtml(statusLabel)}</p>
             ${note ? `<p><strong>Note:</strong> ${escHtml(note)}</p>` : ''}
-            <a href="https://app.bhuiyanworkforce.com">Open AgencyOS</a>
+            <a href="https://app.bhuiyanworkforce.com">Open Bhuiyan Books</a>
           </div>`,
       })
     }

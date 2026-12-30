@@ -161,12 +161,6 @@ export default function InvoiceDetail({ invoice: initialInvoice, onClose, onUpda
   //      delete already applied — leaving items in a half-updated state.
   async function saveEdit() {
     setSaving(true)
-    const { error } = await supabase.from('invoices').update(editForm).eq('id', invoice.id)
-    if (error) { alert(error.message); setSaving(false); return }
-
-    const { error: delErr } = await supabase.from('invoice_items').delete().eq('invoice_id', invoice.id)
-    if (delErr) { alert(`Could not update line items (${delErr.message}). The invoice's other fields were saved, but items were left unchanged.`); setSaving(false); return }
-
     const newItems = editItems.filter(i => i.description && i.quantity && i.unit_price).map(i => ({
       invoice_id: invoice.id,
       description: i.description,
@@ -174,25 +168,13 @@ export default function InvoiceDetail({ invoice: initialInvoice, onClose, onUpda
       unit_price: Number.parseFloat(i.unit_price),
       total: Number.parseFloat(i.quantity) * Number.parseFloat(i.unit_price)
     }))
-
-    if (newItems.length) {
-      const { error: insErr } = await supabase.from('invoice_items').insert(newItems)
-      if (insErr) { alert(`Could not save the new line items (${insErr.message}). This invoice currently has NO items — please reopen and re-enter them.`); setSaving(false); return }
-    }
-
+    const { error } = await supabase.rpc('save_invoice_edit', {
+      p_id: invoice.id, p_due: editForm.due_date || null, p_notes: editForm.notes || null, p_items: newItems,
+    })
+    if (error) { alert(`Nothing was changed: ${error.message}`); setSaving(false); return }
     const newTotal = newItems.reduce((s, i) => s + i.total, 0)
-    // Recompute status against what's actually been paid so far, instead
-    // of leaving a stale status from before the edit.
-    const newStatus =
-      invoice.status === 'cancelled' ? 'cancelled' :
-      totalPaid <= 0.01 ? 'unpaid' :
-      totalPaid >= newTotal - 0.01 ? 'paid' : 'partial'
-
-    const { error: totalErr } = await supabase
-      .from('invoices')
-      .update({ total: newTotal, subtotal: newTotal, status: newStatus })
-      .eq('id', invoice.id)
-    if (totalErr) { alert(totalErr.message); setSaving(false); return }
+    const newStatus = invoice.status === 'cancelled' ? 'cancelled'
+      : totalPaid <= 0.01 ? 'unpaid' : totalPaid >= newTotal - 0.01 ? 'paid' : 'partial'
 
     setItems(newItems)
     setInvoice(prev => ({ ...prev, ...editForm, total: newTotal, status: newStatus }))

@@ -17,7 +17,7 @@ function AddRefundModal({ onClose, onSaved }) {
   const [invoices, setInvoices] = useState([])
   const [form, setForm] = useState({
     candidate_id: '', invoice_id: '', amount: '', reason: '',
-    refund_date: new Date().toISOString().split('T')[0],
+    refund_date: new Date().toLocaleDateString('en-CA'),
     payment_method: 'cash'
   })
   const [loading, setLoading] = useState(false)

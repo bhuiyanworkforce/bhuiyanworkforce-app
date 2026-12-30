@@ -100,7 +100,7 @@ Deno.serve(async (req) => {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      from: 'AgencyOS <noreply@bhuiyanworkforce.com>',
+      from: 'Bhuiyan Books <noreply@bhuiyanworkforce.com>',
       to: [NOTIFY_EMAIL],
       subject,
       html,

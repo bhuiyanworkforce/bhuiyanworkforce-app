@@ -161,7 +161,7 @@ export function EmployeePayrollDetail({ record, onClose, onUpdated }) {
   // transaction as this status change, exactly once. Nothing else to write here.
   async function markPaid() {
     setUpdating(true)
-    const { error: statusErr } = await supabase.from('employee_payroll').update({ status: 'paid', payment_date: new Date().toISOString().split('T')[0] }).eq('id', record.id)
+    const { error: statusErr } = await supabase.from('employee_payroll').update({ status: 'paid', payment_date: new Date().toLocaleDateString('en-CA') }).eq('id', record.id)
     if (statusErr) {
       alert(`Could not mark as paid: ${statusErr.message}`)
       setUpdating(false)
