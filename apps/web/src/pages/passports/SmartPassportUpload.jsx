@@ -372,7 +372,12 @@ export default function SmartPassportUpload({ open, onClose, onSaved }) {
       if (pErr) {
         // Roll back the candidate we just created rather than leave an
         // orphaned record with no passport behind.
-        await supabase.from('candidates').delete().eq('id', candidate.id)
+        const { data: removed } = await supabase.from('candidates').delete().eq('id', candidate.id).select('id')
+        // Assistants cannot delete, so the candidate stays. Say so.
+        if (!removed?.length) {
+          createdCandidateId = null
+          throw new Error(`${pErr.message} (the candidate was saved without this passport. Add the passport to them instead of uploading again)`)
+        }
         throw pErr
       }
 

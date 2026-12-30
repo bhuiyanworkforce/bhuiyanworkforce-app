@@ -1,9 +1,10 @@
 import SearchSelect from '../../components/SearchSelect'
 import LocationInput from '../../components/LocationInput'
-import { categoryOptions } from '../../lib/jobGroups'
+import { subAgentOptions } from '../../lib/jobGroups'
 import PropTypes from 'prop-types'
 import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
+import { fetchSubAgentNames } from '../../lib/subAgents'
 import Modal from '../../components/Modal'
 import OtherCategoryInput from '../../components/OtherCategoryInput'
 import { isOtherCategory } from '../../lib/jobCategory'
@@ -25,7 +26,7 @@ export default function AddCandidateModal({ open, onClose, onSaved }) {
   const otherSelected = isOtherCategory(categories.find(c => c.id === form.job_category_id))
 
   useEffect(() => {
-    supabase.from('sub_agents').select('id, full_name').order('full_name')
+    fetchSubAgentNames()
       .then(({ data }) => setAgents(data || []))
     supabase.from('job_categories').select('*').order('sort_order')
       .then(({ data }) => setCategories(data || []))
@@ -166,8 +167,8 @@ export default function AddCandidateModal({ open, onClose, onSaved }) {
           <label htmlFor="candidate-field-sub_agent_id" className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-1.5">
             Assign to Sub Agent <span className="text-slate-600 font-normal">(optional)</span>
           </label>
-          <SearchSelect id="candidate-field-job_category_id" value={form.job_category_id} placeholder="No job category"
-            onChange={v => setForm(f => ({ ...f, job_category_id: v }))} groups={categoryOptions(categories)} />
+          <SearchSelect id="candidate-field-sub_agent_id" value={form.sub_agent_id} placeholder="No sub agent"
+            onChange={v => setForm(f => ({ ...f, sub_agent_id: v }))} groups={subAgentOptions(agents, isOwner)} />
         </div>
         <div>
           <label htmlFor="candidate-field-job_category_id" className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-1.5">

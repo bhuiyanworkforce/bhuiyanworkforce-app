@@ -5,25 +5,8 @@ const app = new Hono()
 
 const VALID_ROLES = ['manager', 'agent', 'assistant']
 
-// Hierarchy: owner > manager > (agent, assistant, client).
-// - An owner can create/change/delete anyone except other owners.
-// - A manager can only create, change and delete accounts BELOW manager level,
-//   and can only assign roles below manager. Managers can never touch other
-//   managers or owners, and can never promote anyone to manager.
-const MANAGER_ASSIGNABLE_ROLES = ['agent', 'assistant']
-const MANAGER_MANAGEABLE_ROLES = ['agent', 'assistant', 'client']
-
-function canAssignRole(callerRole, role) {
-  if (callerRole === 'owner') return VALID_ROLES.includes(role)
-  return MANAGER_ASSIGNABLE_ROLES.includes(role)
-}
-
-function canManageTarget(callerRole, targetRole) {
-  if (targetRole === 'owner') return false
-  if (callerRole === 'owner') return true
-  return MANAGER_MANAGEABLE_ROLES.includes(targetRole)
-}
-
+// Only the owner can list, create, change or delete accounts.
+// Owner accounts themselves cannot be changed or deleted here.
 app.onError((err, c) => {
   console.error('[users] Unhandled error:', err?.message ?? err)
   return c.json({ error: 'Internal server error' }, 500)
@@ -85,7 +68,7 @@ app.get('/', async (c) => {
   if (result.error) return c.json({ error: result.error, reason: result.reason }, 401)
 
   const { profile: caller } = result
-  if (!['owner', 'manager'].includes(caller.role)) {
+  if (caller.role !== 'owner') {
     return c.json({ error: 'Forbidden' }, 403)
   }
 
@@ -126,7 +109,7 @@ app.post('/', async (c) => {
   if (result.error) return c.json({ error: result.error, reason: result.reason }, 401)
 
   const { profile: caller } = result
-  if (!['owner', 'manager'].includes(caller.role)) {
+  if (caller.role !== 'owner') {
     return c.json({ error: 'Forbidden' }, 403)
   }
 
@@ -142,9 +125,6 @@ app.post('/', async (c) => {
   }
   if (!VALID_ROLES.includes(role)) {
     return c.json({ error: `Invalid role. Must be one of: ${VALID_ROLES.join(', ')}` }, 400)
-  }
-  if (!canAssignRole(caller.role, role)) {
-    return c.json({ error: 'Only the owner can create manager accounts' }, 403)
   }
 
   const supabase = getSupabase(c.env)
@@ -197,7 +177,7 @@ app.patch('/:id/role', async (c) => {
   if (result.error) return c.json({ error: result.error, reason: result.reason }, 401)
 
   const { profile: caller } = result
-  if (!['owner', 'manager'].includes(caller.role)) {
+  if (caller.role !== 'owner') {
     return c.json({ error: 'Forbidden' }, 403)
   }
 
@@ -227,12 +207,6 @@ app.patch('/:id/role', async (c) => {
   if (target.role === 'owner') {
     return c.json({ error: 'Cannot change the role of an owner' }, 403)
   }
-  if (!canManageTarget(caller.role, target.role)) {
-    return c.json({ error: 'Only the owner can change a manager\'s role' }, 403)
-  }
-  if (!canAssignRole(caller.role, role)) {
-    return c.json({ error: 'Only the owner can assign the manager role' }, 403)
-  }
 
   const { error } = await supabase
     .from('profiles')
@@ -255,7 +229,7 @@ app.delete('/:id', async (c) => {
   if (result.error) return c.json({ error: result.error, reason: result.reason }, 401)
 
   const { profile: caller } = result
-  if (!['owner', 'manager'].includes(caller.role)) {
+  if (caller.role !== 'owner') {
     return c.json({ error: 'Forbidden' }, 403)
   }
 
@@ -277,9 +251,6 @@ app.delete('/:id', async (c) => {
   if (!target) return c.json({ error: 'User not found' }, 404)
   if (target.role === 'owner') {
     return c.json({ error: 'Cannot delete an owner account' }, 403)
-  }
-  if (!canManageTarget(caller.role, target.role)) {
-    return c.json({ error: 'Only the owner can delete a manager account' }, 403)
   }
 
   const { data: targetProfile } = await supabase

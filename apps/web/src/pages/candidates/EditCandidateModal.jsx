@@ -1,9 +1,10 @@
 import SearchSelect from '../../components/SearchSelect'
 import LocationInput from '../../components/LocationInput'
-import { categoryOptions } from '../../lib/jobGroups'
+import { subAgentOptions } from '../../lib/jobGroups'
 import PropTypes from 'prop-types'
 import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
+import { fetchSubAgentNames } from '../../lib/subAgents'
 import { useAuth } from '../../hooks/useAuth'
 import { X } from 'lucide-react'
 import OtherCategoryInput from '../../components/OtherCategoryInput'
@@ -44,7 +45,7 @@ export default function EditCandidateModal({ candidate, onClose, onSaved }) {
   }, [onClose])
 
   useEffect(() => {
-    supabase.from('sub_agents').select('id, full_name').order('full_name')
+    fetchSubAgentNames()
       .then(({ data }) => setAgents(data || []))
     supabase.from('job_categories').select('*').order('sort_order')
       .then(({ data }) => setCategories(data || []))
@@ -196,8 +197,9 @@ export default function EditCandidateModal({ candidate, onClose, onSaved }) {
             >
               Sub Agent
             </label>
-            <SearchSelect id="edit-candidate-job_category_id" value={form.job_category_id || ''} placeholder="No job category"
-              onChange={v => set('job_category_id', v)} groups={categoryOptions(categories)} />
+            <SearchSelect id="edit-candidate-sub_agent_id" value={form.sub_agent_id} placeholder="No sub agent"
+              disabled={subAgentLocked} onChange={v => set('sub_agent_id', v)}
+              groups={subAgentOptions(agents, isOwner || ownerAssigned)} />
             {subAgentLocked && (
               <p className="text-amber-400 text-xs mt-1.5">
                 This candidate is assigned to the owner. Only the owner can change this.

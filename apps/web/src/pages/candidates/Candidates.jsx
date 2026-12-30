@@ -2,6 +2,7 @@ import Paged from '../../components/Paged'
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { useLocation } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
+import { withSubAgentNames } from '../../lib/subAgents'
 import { useAuth } from '../../context/AuthContext'
 import { Plus, Search, ChevronRight, RefreshCw, FileSpreadsheet, MessageCircle } from 'lucide-react'
 import {
@@ -93,7 +94,7 @@ export default function Candidates() {
     try {
       let query = supabase
         .from('candidates')
-        .select('*, sub_agents(full_name), job_categories(name, icon, color)')
+        .select('*, job_categories(name, icon, color)')
         .order('created_at', { ascending: false })
         .range(newOffset, newOffset + PAGE_SIZE - 1)
 
@@ -115,7 +116,8 @@ export default function Candidates() {
       const { data, error: err } = await query
       if (requestId !== latestRequest.current) return
       if (err) throw err
-      const results = data || []
+      const results = await withSubAgentNames(data)
+      if (requestId !== latestRequest.current) return
 
       if (newOffset === 0) setCandidates(results)
       else setCandidates(prev => [...prev, ...results])

@@ -313,7 +313,7 @@ function DeleteConfirmModal({ user, onClose, onDeleted }) {
 }
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
-export default function UsersPage() {
+function UsersPageView() {
   const { profile } = useAuth()
   const callerRole = profile?.role
   const [users, setUsers]             = useState([])
@@ -461,4 +461,11 @@ export default function UsersPage() {
       )}
     </div>
   )
+}
+
+export default function UsersPage() {
+  const { profile } = useAuth()
+  if (!profile) return null
+  if (profile.role !== 'owner') return <p className="text-slate-500 py-12 text-center">Owner only.</p>
+  return <UsersPageView />
 }

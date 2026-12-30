@@ -1,6 +1,7 @@
 import Paged from '../../components/Paged'
 import { useState, useEffect, useCallback } from 'react'
 import { supabase } from '../../lib/supabase'
+import { withSubAgentNames } from '../../lib/subAgents'
 import {
   BarChart2, Download, TrendingUp, Users,
   Stamp, Wallet, FileText, Calendar, X, DollarSign, RefreshCw
@@ -31,8 +32,9 @@ function exportCSV(rows, filename) {
 }
 
 async function exportInvoicesCSV() {
-  const { data } = await supabase.from('invoices').select('invoice_no, status, total, issued_at, due_date, candidates(full_name), sub_agents(full_name)').order('issued_at', { ascending: false })
-  exportCSV((data||[]).map(i => ({ Invoice: i.invoice_no, Candidate: i.candidates?.full_name||'', 'Sub Agent': i.sub_agents?.full_name||'', Amount: i.total||0, Status: i.status, 'Issue Date': i.issued_at?.split('T')[0]||'', 'Due Date': i.due_date||'' })), 'invoices')
+  const { data } = await supabase.from('invoices').select('invoice_no, status, total, issued_at, due_date, sub_agent_id, candidates(full_name)').order('issued_at', { ascending: false })
+  const rows = await withSubAgentNames(data)
+  exportCSV(rows.map(i => ({ Invoice: i.invoice_no, Candidate: i.candidates?.full_name||'', 'Sub Agent': i.sub_agents?.full_name||'', Amount: i.total||0, Status: i.status, 'Issue Date': i.issued_at?.split('T')[0]||'', 'Due Date': i.due_date||'' })), 'invoices')
 }
 
 async function exportPassportsCSV() {
@@ -320,7 +322,10 @@ export default function Reports() {
       )}
 
       <div className="flex gap-2">
-        {[['overview','Overview'],['profit','Profit per Candidate'],['export','Export']].map(([key, label]) => (
+        {[['overview','Overview'],['profit','Profit per Candidate'],['export','Export']]
+          // Commission figures come from sub agent records, which only the owner can read.
+          .filter(([key]) => key !== 'profit' || profile?.role === 'owner')
+          .map(([key, label]) => (
           <button key={key} onClick={() => setActiveTab(key)}
             className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors ${activeTab === key ? 'bg-slate-700 text-white' : 'bg-slate-900 border border-slate-800 text-slate-400'}`}>
             {label}
@@ -528,7 +533,7 @@ export default function Reports() {
               { label: 'Full Backup (JSON)',          desc: 'All records (owner only). Uploaded files not included',  icon: Download,   fn: exportFullBackup,   color: 'from-slate-500 to-slate-600'   },
             ]
               // Other roles cannot read owner-only tables, so their copy would be incomplete.
-              .filter(item => item.fn !== exportFullBackup || profile?.role === 'owner')
+              .filter(item => ![exportFullBackup, exportSubAgentsCSV, exportProfitCSV].includes(item.fn) || profile?.role === 'owner')
               .map(({ label, desc, icon: Icon, fn, color }) => (
               <button key={label} onClick={fn}
                 className="flex items-center gap-4 bg-slate-800/60 hover:bg-slate-800 border border-slate-700/50 rounded-2xl px-4 py-4 transition-colors text-left">

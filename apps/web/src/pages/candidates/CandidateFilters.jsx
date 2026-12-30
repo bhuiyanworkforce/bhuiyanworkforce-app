@@ -54,7 +54,7 @@ export default function CandidateFilters({ filters, onChange }) {
   return (
     <div className="flex flex-col gap-2">
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-        <SearchSelect label="Any job" placeholder="Any job" value={filters.job} onChange={job => onChange({ ...filters, job })}
+        <SearchSelect className={selectClass} label="Any job" placeholder="Any job" value={filters.job} onChange={job => onChange({ ...filters, job })}
           groups={[...categoryOptions(categories, c => `cat:${c.id}`), { label: 'Other website trades', options: WEBSITE_ONLY_TRADES.map(t => ({ value: `trade:${t}`, label: t })) }]} />
         {select('country', 'Any country', PREFERRED_COUNTRIES.map(c => <option key={c} value={c}>{c}</option>))}
         {select('experience', 'Any experience', EXPERIENCE_OPTIONS.map(x => <option key={x} value={x}>{x}</option>))}

@@ -1,3 +1,4 @@
+import { useAuth } from '../../hooks/useAuth'
 import Paged from '../../components/Paged'
 import PropTypes from 'prop-types'
 import { useEffect, useState } from 'react'
@@ -7,6 +8,8 @@ import { X, Users, Wallet, TrendingUp, FileText, Plus, Trash2 } from 'lucide-rea
 import VoucherButton from '../../components/VoucherButton'
 
 export default function SubAgentDetail({ subAgent, onClose }) {
+  const { profile } = useAuth()
+  const isOwner = profile?.role === 'owner'
   const [candidates, setCandidates] = useState([])
   const [invoices, setInvoices] = useState([])
   const [payouts, setPayouts] = useState([])
@@ -116,7 +119,7 @@ export default function SubAgentDetail({ subAgent, onClose }) {
           <p className="text-slate-100 font-bold text-sm">{subAgent.full_name}</p>
           <p className="text-slate-500 text-xs">{subAgent.commission_rate}% commission · {subAgent.phone}</p>
         </div>
-        {confirmDelete ? (
+        {!isOwner ? null : confirmDelete ? (
           <div className="flex items-center gap-2">
             <button onClick={() => setConfirmDelete(false)} className="text-xs text-slate-500 px-2 py-1">Cancel</button>
             <button onClick={handleDelete} className="flex items-center gap-1 bg-red-500/20 text-red-400 px-3 py-1.5 rounded-xl text-xs font-semibold">
@@ -146,6 +149,7 @@ export default function SubAgentDetail({ subAgent, onClose }) {
         </div>
 
         {/* Login account: a linked sub agent signs in and sees only their own candidates */}
+        {isOwner && (
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
           <h3 className="text-sm font-bold text-slate-300 mb-1">Login account</h3>
           <p className="text-slate-500 text-xs mb-3">
@@ -183,6 +187,7 @@ export default function SubAgentDetail({ subAgent, onClose }) {
             </p>
           )}
         </div>
+        )}
 
         <div className="grid grid-cols-2 gap-3">
           {[

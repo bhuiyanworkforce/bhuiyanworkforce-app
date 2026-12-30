@@ -1,3 +1,4 @@
+import { useAuth } from '../../hooks/useAuth'
 import Paged from '../../components/Paged'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
@@ -6,7 +7,9 @@ import AddSubAgentModal from './AddSubAgentModal'
 import SubAgentDetail from './SubAgentDetail'
 import { ListSkeleton } from '../../components/Skeleton'
 
-export default function SubAgents() {
+function SubAgentsView() {
+  const { profile } = useAuth()
+  const isOwner = profile?.role === 'owner'
   const [subAgents, setSubAgents] = useState([])
   const [loading, setLoading] = useState(true)
   const [fetchError, setFetchError] = useState('')
@@ -89,10 +92,12 @@ export default function SubAgents() {
           </div>
           <h3 className="text-slate-200 font-bold mb-2">No Sub Agents Yet</h3>
           <p className="text-slate-500 text-sm mb-4">Add your first sub agent to track commissions</p>
+          {isOwner && (
           <button onClick={() => setShowAdd(true)}
             className="bg-gradient-to-r from-pink-500 to-rose-600 text-white font-bold px-5 py-2.5 rounded-xl text-sm">
             Add First Sub Agent
           </button>
+          )}
         </div>
       )
     }
@@ -142,10 +147,12 @@ export default function SubAgents() {
             <h1 className="text-2xl font-extrabold text-slate-100">Sub Agents</h1>
             <p className="text-slate-500 text-sm">Bangladeshi worker suppliers · {subAgents.length} total</p>
           </div>
+          {isOwner && (
           <button onClick={() => setShowAdd(true)}
             className="flex items-center gap-2 bg-gradient-to-r from-pink-500 to-rose-600 text-white px-4 py-2.5 rounded-xl text-sm font-bold shadow-lg">
             <Plus size={16} /> Add
           </button>
+          )}
         </div>
 
         <div className="grid grid-cols-2 gap-3">
@@ -176,4 +183,11 @@ export default function SubAgents() {
       )}
     </>
   )
+}
+
+export default function SubAgents() {
+  const { profile } = useAuth()
+  if (!profile) return null
+  if (profile.role !== 'owner') return <p className="text-slate-500 py-12 text-center">Owner only.</p>
+  return <SubAgentsView />
 }

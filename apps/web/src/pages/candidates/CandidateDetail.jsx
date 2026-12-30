@@ -501,9 +501,11 @@ export default function CandidateDetail({ candidate: initialCandidate, onClose, 
                     className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-amber-400 rounded-xl text-xs font-bold transition-colors disabled:opacity-50">
                     {archiving ? 'Archiving...' : 'Archive'}
                   </button>
-                  <button onClick={() => setConfirmDelete(true)} className="text-slate-600 hover:text-red-400 transition-colors p-1.5">
-                    <Trash2 size={16}/>
-                  </button>
+                  {canDeleteDocs && (
+                    <button onClick={() => setConfirmDelete(true)} aria-label="Delete candidate" className="text-slate-600 hover:text-red-400 transition-colors p-1.5">
+                      <Trash2 size={16}/>
+                    </button>
+                  )}
                 </>
               )}
               <button

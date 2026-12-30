@@ -135,7 +135,7 @@ export default function VisaDetail({ visa: initialVisa, onClose, onUpdated, view
           </div>
         </div>
         <div className="flex items-center gap-2">
-          {viewOnly ? null : confirmDelete ? (
+          {!['owner', 'manager'].includes(profile?.role) ? null : confirmDelete ? (
             <>
               <button onClick={() => setConfirmDelete(false)} className="text-xs text-slate-500 px-2 py-1">Cancel</button>
               <button onClick={handleDelete} className="flex items-center gap-1 bg-red-500/20 text-red-400 px-3 py-1.5 rounded-xl text-xs font-semibold">

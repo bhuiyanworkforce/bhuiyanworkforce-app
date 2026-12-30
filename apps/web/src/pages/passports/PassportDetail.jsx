@@ -2,6 +2,7 @@ import PropTypes from 'prop-types'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { safeDelete } from '../../lib/utils'
+import { useAuth } from '../../hooks/useAuth'
 import EditPassportModal from './EditPassportModal'
 import PassportHandovers from './PassportHandovers'
 import { expiryLevel } from '../../lib/passportExpiry'
@@ -61,6 +62,8 @@ export default function PassportDetail({ passport: initialPassport, onClose, onU
   const [emailSent, setEmailSent] = useState(false)
   const [showEdit, setShowEdit] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const { profile } = useAuth()
+  const canDelete = ['owner', 'manager'].includes(profile?.role)
 
   async function handleDelete() {
     const passportResult = await safeDelete(supabase, 'passports', 'id', passport.id)
@@ -204,7 +207,7 @@ export default function PassportDetail({ passport: initialPassport, onClose, onU
           </div>
           {emailSent && <span className="text-xs font-bold text-emerald-400 bg-emerald-500/15 px-2 py-1 rounded-full animate-pulse">✉ Email sent!</span>}
           {isCancelled && <span className="text-xs font-bold text-red-400 bg-red-500/15 px-2 py-1 rounded-full">Cancelled</span>}
-          {confirmDelete ? (
+          {!canDelete ? null : confirmDelete ? (
             <div className="flex items-center gap-2">
               <button onClick={() => setConfirmDelete(false)} className="text-xs text-slate-500 px-2 py-1">Cancel</button>
               <button onClick={handleDelete} className="flex items-center gap-1 bg-red-500/20 text-red-400 px-3 py-2 rounded-xl text-xs font-semibold">

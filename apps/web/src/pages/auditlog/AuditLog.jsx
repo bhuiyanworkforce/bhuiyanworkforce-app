@@ -1,3 +1,4 @@
+import { useAuth } from '../../hooks/useAuth'
 import Paged from '../../components/Paged'
 import { useState, useEffect, useCallback } from 'react'
 import { supabase } from '../../lib/supabase'
@@ -33,7 +34,7 @@ function getChanges(l) {
   )
 }
 
-export default function AuditLog() {
+function AuditLogView() {
   const [logs, setLogs]               = useState([])
   const [filterTable, setFilterTable] = useState('all')
   const [filterAction, setFilterAction] = useState('all')
@@ -257,4 +258,11 @@ export default function AuditLog() {
       )}
     </div>
   )
+}
+
+export default function AuditLog() {
+  const { profile } = useAuth()
+  if (!profile) return null
+  if (profile.role !== 'owner') return <p className="text-slate-500 py-12 text-center">Owner only.</p>
+  return <AuditLogView />
 }

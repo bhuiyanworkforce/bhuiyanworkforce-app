@@ -2,6 +2,7 @@ import PropTypes from 'prop-types'
 import { useState } from 'react'
 import * as XLSX from 'xlsx'
 import { supabase } from '../../lib/supabase'
+import { fetchSubAgentNames } from '../../lib/subAgents'
 import Modal from '../../components/Modal'
 import { UploadCloud, AlertTriangle, CheckCircle2, XCircle, Loader2 } from 'lucide-react'
 
@@ -94,7 +95,7 @@ export default function ImportCandidatesModal({ open, onClose, onImported }) {
         if (key) existingByPhone.set(key, c)
       }
 
-      const { data: agents } = await supabase.from('sub_agents').select('id, full_name')
+      const { data: agents } = await fetchSubAgentNames()
       const agentByName = new Map((agents || []).map(a => [normalizeHeader(a.full_name), a.id]))
 
       const parsed = raw.map((row, i) => {

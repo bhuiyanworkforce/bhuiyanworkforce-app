@@ -3,7 +3,7 @@ import { useAuth } from '../../context/AuthContext'
 import { supabase } from '../../lib/supabase'
 import { useNavigate } from 'react-router-dom'
 import {
-  Stamp, FileText, Users, Wallet, UserCircle,
+  Stamp, FileText, Users, Wallet,
   AlertTriangle, TrendingUp, Plus,
   ChevronRight, Clock
 } from 'lucide-react'
@@ -169,7 +169,6 @@ export default function Dashboard() {
       { label: 'Outstanding', value: '৳' + stats.outstanding.toLocaleString(),  icon: Wallet,     color: 'from-red-500 to-rose-600'     },
     ] : [
       { label: 'Candidates', value: stats.totalCandidates, icon: Users,      color: 'from-emerald-500 to-teal-600' },
-      { label: 'Sub Agents',     value: stats.totalAgents,     icon: UserCircle, color: 'from-cyan-500 to-blue-600'   },
     ]),
   ]
 

@@ -1,17 +1,22 @@
 import { useState } from 'react'
 import PropTypes from 'prop-types'
+import { ChevronDown } from 'lucide-react'
 
-export default function SearchSelect({ id, label, value, onChange, groups, placeholder }) {
+export default function SearchSelect({ id, label, value, onChange, groups, placeholder, className, disabled }) {
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState('')
   const term = q.trim().toLowerCase()
   const shown = groups.map(g => ({ ...g, options: g.options.filter(o => `${g.label} ${o.label}`.toLowerCase().includes(term)) })).filter(g => g.options.length)
   const current = groups.flatMap(g => g.options).find(o => o.value === value)
   const box = 'w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-slate-100 text-left focus:outline-none focus:border-indigo-500'
+  const size = className || box
   const pick = v => { onChange(v); setOpen(false); setQ('') }
   return (
     <div>
-      <button type="button" id={id} aria-label={label} aria-expanded={open} onClick={() => setOpen(!open)} className={box}>{current?.label || placeholder} ▾</button>
+      <button type="button" id={id} aria-label={label} aria-expanded={open} disabled={disabled} onClick={() => setOpen(!open)} className={`${size} flex items-center justify-between gap-2 text-left disabled:opacity-50`}>
+        <span className="truncate">{current?.label || placeholder}</span>
+        <ChevronDown size={14} aria-hidden="true" className="flex-none" />
+      </button>
       {open && (
         <div className="mt-1 bg-slate-900 border border-slate-700 rounded-xl p-2">
           <input type="search" aria-label="Search" placeholder="Search…" value={q} onChange={e => setQ(e.target.value)} className={box} />
@@ -35,4 +40,5 @@ export default function SearchSelect({ id, label, value, onChange, groups, place
 SearchSelect.propTypes = {
   id: PropTypes.string, label: PropTypes.string, value: PropTypes.string.isRequired,
   onChange: PropTypes.func.isRequired, groups: PropTypes.array.isRequired, placeholder: PropTypes.string.isRequired,
+  className: PropTypes.string, disabled: PropTypes.bool,
 }

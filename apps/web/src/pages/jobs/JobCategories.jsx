@@ -2,6 +2,7 @@ import Paged from '../../components/Paged'
 import { byGroup } from '../../lib/jobGroups'
 import { useEffect, useState, useCallback } from 'react'
 import { supabase } from '../../lib/supabase'
+import { withSubAgentNames } from '../../lib/subAgents'
 import { useAuth } from '../../context/AuthContext'
 import {
   Briefcase, ChevronRight, Search,
@@ -17,6 +18,7 @@ export default function JobCategories() {
   const { profile } = useAuth()
   const isAgent = profile?.role === 'agent'
   const canAdd  = !isAgent
+  const canDelete = ['owner', 'manager'].includes(profile?.role)
 
   const [categories, setCategories]       = useState([])
   const [selected, setSelected]           = useState(null)
@@ -76,23 +78,23 @@ export default function JobCategories() {
     if (catId === '__unassigned__') {
       let q = supabase
         .from('candidates')
-        .select('*, sub_agents(full_name)')
+        .select('*')
         .is('job_category_id', null)
         .is('archived_at', null)
         .order('created_at', { ascending: false })
       if (searchTerm.trim()) q = q.ilike('full_name', `%${searchTerm.trim()}%`)
       const { data } = await q
-      setCandidates(data || [])
+      setCandidates(await withSubAgentNames(data))
     } else {
       let q = supabase
         .from('candidates')
-        .select('*, sub_agents(full_name), job_categories(name, icon, color)')
+        .select('*, job_categories(name, icon, color)')
         .eq('job_category_id', catId)
         .is('archived_at', null)
         .order('created_at', { ascending: false })
       if (searchTerm.trim()) q = q.ilike('full_name', `%${searchTerm.trim()}%`)
       const { data } = await q
-      setCandidates(data || [])
+      setCandidates(await withSubAgentNames(data))
     }
 
     setLoadingCands(false)
@@ -273,7 +275,7 @@ export default function JobCategories() {
                         </div>
                         <ChevronRight size={14} className="text-slate-600 shrink-0" />
                       </button>
-                      {canAdd && (confirmDelete === c.id ? (
+                      {canDelete && (confirmDelete === c.id ? (
                         <div className="flex flex-col items-end gap-1 shrink-0">
                           <button onClick={() => handleDeleteCandidate(c.id)} className="text-xs bg-red-500/20 text-red-400 px-2 py-0.5 rounded-full font-semibold">Delete</button>
                           <button onClick={() => setConfirmDelete(null)} className="text-xs text-slate-600 px-2 py-0.5">Cancel</button>

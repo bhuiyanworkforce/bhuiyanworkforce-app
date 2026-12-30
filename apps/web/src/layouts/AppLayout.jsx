@@ -21,7 +21,7 @@ const NAV = [
   { to: 'follow-ups', label: 'Follow-ups', icon: PhoneCall, group: 'core' },
   { to: 'job-categories', label: 'Job Categories', icon: Briefcase, group: 'core' },
   { to: 'checklists', label: 'Checklists', icon: ClipboardList, group: 'core' },
-  { to: 'sub-agents', label: 'Sub Agents', icon: UserCircle, group: 'core' },
+  { to: 'sub-agents', label: 'Sub Agents', icon: UserCircle, group: 'core', ownerOnly: true },
   // Owner-only: international intermediary partners and direct employers.
   // Hidden from managers/assistants/sub-agents here in the UI, and enforced
   // for real by RLS (auth.is_owner()) on the agents/employers tables —
@@ -30,7 +30,7 @@ const NAV = [
   { to: 'employers', label: 'Employers', icon: Handshake, group: 'core', ownerOnly: true },
   { to: 'employer-leads', label: 'Employer Leads', icon: Target, group: 'core', ownerOnly: true },
   { to: 'employees', label: 'Employees', icon: Briefcase, group: 'core' },
-  { to: 'users', label: 'Users', icon: Shield, group: 'core' },
+  { to: 'users', label: 'Users', icon: Shield, group: 'core', ownerOnly: true },
   { to: 'accounts', label: 'Accounts', icon: Wallet, group: 'finance' },
   { to: 'expenses', label: 'Expenses', icon: TrendingDown, group: 'finance' },
   { to: 'vendors', label: 'Vendors', icon: Building2, group: 'finance' },
@@ -39,7 +39,7 @@ const NAV = [
   { to: 'refunds', label: 'Refunds', icon: RotateCcw, group: 'finance' },
   { to: 'profit', label: 'Profit', icon: PiggyBank, group: 'finance', ownerOnly: true },
   { to: 'reports', label: 'Reports', icon: BarChart2, group: 'analytics' },
-  { to: 'audit-log', label: 'Audit Log', icon: ClipboardList, group: 'analytics' },
+  { to: 'audit-log', label: 'Audit Log', icon: ClipboardList, group: 'analytics', ownerOnly: true },
   { to: 'recycle-bin', label: 'Recycle Bin', icon: Trash2, group: 'analytics', ownerOnly: true },
 ];
 
@@ -82,7 +82,7 @@ export default function AppLayout() {
 
   // Sub Agent: their own Candidates only — nothing else (enforced by the database too)
   const ownerCoreNav    = NAV.filter(n => n.group === 'core')
-  const managerCoreNav  = NAV.filter(n => n.group === 'core' && n.to !== 'users' && !n.ownerOnly)
+  const managerCoreNav  = NAV.filter(n => n.group === 'core' && !n.ownerOnly)
   const agentNav        = NAV.filter(n => n.to === 'candidates')
   const assistantNav    = NAV.filter(n => ['dashboard', 'candidates', 'passports', 'visa', 'stuck', 'follow-ups'].includes(n.to))
   const agentBottom     = BOTTOM_NAV.filter(n => n.to === 'candidates')

@@ -1,9 +1,13 @@
 import PropTypes from 'prop-types'
 import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
+import { fetchSubAgentNames } from '../../lib/subAgents'
+import { useAuth } from '../../hooks/useAuth'
 import { X, Plus, Trash2 } from 'lucide-react'
 
 export default function CreateInvoiceModal({ onClose, onSaved }) {
+  const { profile } = useAuth()
+  const isOwner = profile?.role === 'owner'
   const [candidates, setCandidates] = useState([])
   const [agents, setAgents] = useState([])
   const [form, setForm] = useState({
@@ -18,7 +22,7 @@ export default function CreateInvoiceModal({ onClose, onSaved }) {
   useEffect(() => {
     Promise.all([
       supabase.from('candidates').select('id, full_name, sub_agent_id').is('archived_at', null).order('full_name'),
-      supabase.from('sub_agents').select('id, full_name').order('full_name'),
+      fetchSubAgentNames(),
     ]).then(([{ data: cands }, { data: ags }]) => {
       setCandidates(cands || [])
       setAgents(ags || [])
@@ -109,8 +113,10 @@ export default function CreateInvoiceModal({ onClose, onSaved }) {
     )
 
     if (itemsErr) {
-      await supabase.from('invoices').delete().eq('id', invoice.id)
-      setError(`Could not save invoice line items (${itemsErr.message}). Nothing was created — please try again.`)
+      const { error: undoErr } = await supabase.from('invoices').delete().eq('id', invoice.id)
+      setError(undoErr
+        ? `Could not save invoice line items (${itemsErr.message}). Invoice ${invoiceNo} was saved without them. Edit it, or ask the owner to delete it.`
+        : `Could not save invoice line items (${itemsErr.message}). Nothing was created — please try again.`)
       setSaving(false)
       return
     }
@@ -146,21 +152,23 @@ export default function CreateInvoiceModal({ onClose, onSaved }) {
             </select>
           </div>
 
-          {/* Sub Agent */}
-          <div>
-            <label htmlFor="agent-select" className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-1.5">
-              Sub Agent <span className="text-slate-600 font-normal">(auto-filled if candidate has one)</span>
-            </label>
-            <select
-              id="agent-select"
-              value={form.sub_agent_id}
-              onChange={e => setForm(f => ({ ...f, sub_agent_id: e.target.value }))}
-              className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-sm text-slate-100 focus:outline-none focus:border-indigo-500"
-            >
-              <option value="">No sub agent</option>
-              {agents.map(a => <option key={a.id} value={a.id}>{a.full_name}</option>)}
-            </select>
-          </div>
+          {/* Sub Agent: still filled from the candidate for other roles */}
+          {isOwner && (
+            <div>
+              <label htmlFor="agent-select" className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-1.5">
+                Sub Agent <span className="text-slate-600 font-normal">(auto-filled if candidate has one)</span>
+              </label>
+              <select
+                id="agent-select"
+                value={form.sub_agent_id}
+                onChange={e => setForm(f => ({ ...f, sub_agent_id: e.target.value }))}
+                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-sm text-slate-100 focus:outline-none focus:border-indigo-500"
+              >
+                <option value="">No sub agent</option>
+                {agents.map(a => <option key={a.id} value={a.id}>{a.full_name}</option>)}
+              </select>
+            </div>
+          )}
 
           {/* Due Date */}
           <div>

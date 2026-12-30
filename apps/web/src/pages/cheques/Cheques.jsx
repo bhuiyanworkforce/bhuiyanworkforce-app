@@ -1,3 +1,4 @@
+import { useAuth } from '../../hooks/useAuth'
 import Paged from '../../components/Paged'
 import PropTypes from 'prop-types'
 import { useState, useEffect } from 'react'
@@ -21,7 +22,9 @@ function AddChequeModal({ onClose, onSaved }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const set = (k,v) => setForm(p=>({...p,[k]:v}))
-  const reasons = CHEQUE_REASONS[form.type]
+  const { profile } = useAuth()
+  // Sub agent payments are the owner's alone.
+  const reasons = CHEQUE_REASONS[form.type].filter(r => profile?.role === 'owner' || !['sub_agent', 'payroll'].includes(r.link))
   const reasonDef = reasons.find(r => r.key === form.reason_category) || reasons[0]
   const linkType = reasonDef.link
 
@@ -320,6 +323,8 @@ ChequeDetail.propTypes = {
 }
 
 export default function Cheques() {
+  const { profile } = useAuth()
+  const isOwner = profile?.role === 'owner'
   const [filter, setFilter] = useState('all')
   const [showAdd, setShowAdd] = useState(false)
   const [selected, setSelected] = useState(null)
@@ -404,7 +409,7 @@ export default function Cheques() {
                   </div>
                 </button>
                 <div className="flex flex-col items-center gap-1 flex-none pt-1">
-                  {confirmDelete === c.id ? (
+                  {!isOwner ? null : confirmDelete === c.id ? (
                     <div className="flex flex-col items-end gap-1">
                       <button onClick={() => handleDelete(c.id)} className="text-xs bg-red-500/20 text-red-400 px-2 py-0.5 rounded-full font-semibold">Delete</button>
                       <button onClick={() => setConfirmDelete(null)} className="text-xs text-slate-600 px-2 py-0.5">Cancel</button>

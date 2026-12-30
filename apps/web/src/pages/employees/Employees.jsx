@@ -95,7 +95,9 @@ function EmployeeDetail({ employee: initial, onClose, onUpdated }) {
   // unreported foreign-key violation and the employee would silently
   // remain, looking deleted to the user.
   async function handleDelete() {
-    const payrollResult = await safeDelete(supabase, 'employee_payroll', 'employee_id', employee.id)
+    // Ask first: deleting nothing would be reported as a failure.
+    const { count } = await supabase.from('employee_payroll').select('id', { count: 'exact', head: true }).eq('employee_id', employee.id)
+    const payrollResult = count ? await safeDelete(supabase, 'employee_payroll', 'employee_id', employee.id) : { ok: true }
     if (!payrollResult.ok) {
       alert(`Could not remove payroll history: ${payrollResult.message}`)
       return
