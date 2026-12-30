@@ -1,3 +1,4 @@
+import { byGroup } from '../../lib/jobGroups'
 import { useEffect, useState, useCallback } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
@@ -22,6 +23,7 @@ export default function JobCategories() {
   const [loadingCats, setLoadingCats]     = useState(true)
   const [loadingCands, setLoadingCands]   = useState(false)
   const [search, setSearch]               = useState('')
+  const [catSearch, setCatSearch]         = useState('')
   const [showUpload, setShowUpload]       = useState(false)
   const [openCandidate, setOpenCandidate] = useState(null)
   const [refreshing, setRefreshing]       = useState(false)
@@ -145,8 +147,12 @@ export default function JobCategories() {
         </div>
       ) : (
         <>
+          <input type="search" aria-label="Search categories" placeholder="Search categories…" value={catSearch} onChange={e => setCatSearch(e.target.value)}
+            className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-sm text-slate-100 focus:outline-none focus:border-indigo-500" />
           <div className="grid grid-cols-2 gap-3">
-            {categories.map(cat => {
+            {byGroup(categories.filter(c => `${c.group_name} ${c.name}`.toLowerCase().includes(catSearch.trim().toLowerCase()))).flatMap(g => [
+              <h3 key={g.label} className="col-span-2 text-xs font-bold uppercase text-slate-500 mt-2">{g.label}</h3>,
+              ...g.rows.map(cat => {
               const count = cat.candidateCount || 0
               const isActive = selected?.id === cat.id
               return (
@@ -173,7 +179,8 @@ export default function JobCategories() {
                   {isActive && <ChevronRight size={14} className="text-indigo-400 ml-auto shrink-0" />}
                 </button>
               )
-            })}
+            }),
+            ])}
 
             {/* Unassigned tile */}
             {unassignedCount > 0 && (

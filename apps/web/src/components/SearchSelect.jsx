@@ -1,0 +1,38 @@
+import { useState } from 'react'
+import PropTypes from 'prop-types'
+
+export default function SearchSelect({ id, label, value, onChange, groups, placeholder }) {
+  const [open, setOpen] = useState(false)
+  const [q, setQ] = useState('')
+  const term = q.trim().toLowerCase()
+  const shown = groups.map(g => ({ ...g, options: g.options.filter(o => `${g.label} ${o.label}`.toLowerCase().includes(term)) })).filter(g => g.options.length)
+  const current = groups.flatMap(g => g.options).find(o => o.value === value)
+  const box = 'w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-slate-100 text-left focus:outline-none focus:border-indigo-500'
+  const pick = v => { onChange(v); setOpen(false); setQ('') }
+  return (
+    <div>
+      <button type="button" id={id} aria-label={label} aria-expanded={open} onClick={() => setOpen(!open)} className={box}>{current?.label || placeholder} ▾</button>
+      {open && (
+        <div className="mt-1 bg-slate-900 border border-slate-700 rounded-xl p-2">
+          <input type="search" aria-label="Search" placeholder="Search…" value={q} onChange={e => setQ(e.target.value)} className={box} />
+          <div className="max-h-60 overflow-y-auto">
+            <button type="button" onClick={() => pick('')} className="w-full text-left px-2 py-2 text-sm text-slate-400">{placeholder}</button>
+            {shown.map(g => (
+              <div key={g.label}>
+                <p className="px-2 pt-2 text-[10px] font-bold uppercase text-slate-500">{g.label}</p>
+                {g.options.map(o => (
+                  <button type="button" key={o.value} onClick={() => pick(o.value)} className={`w-full text-left px-2 py-2 text-sm ${o.value === value ? 'text-indigo-300 font-bold' : 'text-slate-200'}`}>{o.label}</button>
+                ))}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+SearchSelect.propTypes = {
+  id: PropTypes.string, label: PropTypes.string, value: PropTypes.string.isRequired,
+  onChange: PropTypes.func.isRequired, groups: PropTypes.array.isRequired, placeholder: PropTypes.string.isRequired,
+}

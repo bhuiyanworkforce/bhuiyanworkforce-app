@@ -1,3 +1,6 @@
+import SearchSelect from '../../components/SearchSelect'
+import LocationInput from '../../components/LocationInput'
+import { categoryOptions } from '../../lib/jobGroups'
 import PropTypes from 'prop-types'
 import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
@@ -24,7 +27,7 @@ export default function AddCandidateModal({ open, onClose, onSaved }) {
   useEffect(() => {
     supabase.from('sub_agents').select('id, full_name').order('full_name')
       .then(({ data }) => setAgents(data || []))
-    supabase.from('job_categories').select('id, name, icon').order('sort_order')
+    supabase.from('job_categories').select('*').order('sort_order')
       .then(({ data }) => setCategories(data || []))
   }, [])
 
@@ -44,6 +47,7 @@ export default function AddCandidateModal({ open, onClose, onSaved }) {
     const { error } = await supabase.from('candidates').insert({
       full_name: form.full_name, phone: form.phone,
       nationality: form.nationality, address: form.address,
+      current_location: form.current_location || null,
       date_of_birth: form.date_of_birth || null,
       sub_agent_id: form.sub_agent_id === 'owner' ? null : form.sub_agent_id || null,
       owner_assigned: form.sub_agent_id === 'owner',
@@ -156,17 +160,14 @@ export default function AddCandidateModal({ open, onClose, onSaved }) {
         {field('Phone', 'phone', 'tel', '01XXXXXXXXX')}
         {field('Nationality', 'nationality')}
         {field('Address', 'address')}
+        <LocationInput value={form.current_location || ''} onChange={v => setForm(f => ({ ...f, current_location: v }))} />
         {field('Date of Birth', 'date_of_birth', 'date')}
         <div>
           <label htmlFor="candidate-field-sub_agent_id" className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-1.5">
             Assign to Sub Agent <span className="text-slate-600 font-normal">(optional)</span>
           </label>
-          <select id="candidate-field-sub_agent_id" value={form.sub_agent_id} onChange={e => setForm(f => ({ ...f, sub_agent_id: e.target.value }))}
-            className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-sm text-slate-100 focus:outline-none focus:border-indigo-500">
-            <option value="">No sub agent assigned</option>
-            {isOwner && <option value="owner">Owner</option>}
-            {agents.map(a => <option key={a.id} value={a.id}>{a.full_name}</option>)}
-          </select>
+          <SearchSelect id="candidate-field-job_category_id" value={form.job_category_id} placeholder="No job category"
+            onChange={v => setForm(f => ({ ...f, job_category_id: v }))} groups={categoryOptions(categories)} />
         </div>
         <div>
           <label htmlFor="candidate-field-job_category_id" className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-1.5">

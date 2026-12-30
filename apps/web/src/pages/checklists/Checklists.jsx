@@ -1,3 +1,5 @@
+import SearchSelect from '../../components/SearchSelect'
+import { categoryOptions } from '../../lib/jobGroups'
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
@@ -27,7 +29,7 @@ export default function Checklists() {
   const load = useCallback(async () => {
     const [i, t] = await Promise.all([
       supabase.from('checklist_items').select('*').eq('active', true).order('sort_order').order('name'),
-      supabase.from('job_categories').select('id,name').order('name'),
+      supabase.from('job_categories').select('*').order('sort_order'),
     ])
     if (i.error || t.error) { setError((i.error || t.error).message); return }
     setItems(i.data); setTrades(t.data)
@@ -88,10 +90,8 @@ export default function Checklists() {
         <form onSubmit={add} className={card}>
           <p className="text-xs font-bold text-slate-400 uppercase">Add to {country || 'all countries'}</p>
           <input aria-label="Item name" placeholder="Item name" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} className={input} />
-          <select aria-label="Trade" value={form.job_category_id} onChange={e => setForm(f => ({ ...f, job_category_id: e.target.value }))} className={input}>
-            <option value="">All trades</option>
-            {trades.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-          </select>
+          <SearchSelect label="Trade" placeholder="All trades" value={form.job_category_id}
+            onChange={v => setForm(f => ({ ...f, job_category_id: v }))} groups={categoryOptions(trades)} />
           <select aria-label="Needed by step" value={form.needed_by} onChange={e => setForm(f => ({ ...f, needed_by: e.target.value }))} className={input}>
             <option value="">Needed from the start</option>
             {stepChoices(country).map(s => <option key={s.key} value={s.key}>Needed by {s.label}</option>)}

@@ -53,7 +53,8 @@ export function toRecord(body) {
     address: text(body.address, 300),
     date_of_birth: isoDate(body.dateOfBirth),
     trade_category: trade,
-    job_category_name: (trade && CATEGORY_BY_TRADE[trade]) || null,
+    job_category_name: text(body.subCategory, 80) || (trade && CATEGORY_BY_TRADE[trade]) || null,
+    current_location: text(body.currentLocation, 200),
     specific_role: text(body.specificRole, 120),
     experience: text(body.experienceYears, 40),
     preferred_countries: countries,
@@ -95,6 +96,10 @@ app.post('/', async (c) => {
     // Log the code only: the message can contain the applicant's details.
     console.error('[registrations] save failed:', error?.code ?? 'no id')
     return c.json({ error: 'Could not save registration' }, 500)
+  }
+  if (record.current_location) {
+    const { error: locError } = await supabase.from('candidates').update({ current_location: record.current_location }).eq('id', data.id)
+    if (locError) console.error('[registrations] location not saved:', locError.code)
   }
   return c.json({ success: true, id: data.id, duplicate: data.duplicate === true }, 201)
 })

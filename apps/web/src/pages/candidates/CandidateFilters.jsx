@@ -1,3 +1,5 @@
+import SearchSelect from '../../components/SearchSelect'
+import { categoryOptions } from '../../lib/jobGroups'
 import PropTypes from 'prop-types'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
@@ -37,7 +39,7 @@ export default function CandidateFilters({ filters, onChange }) {
   const active = Object.values(filters).filter(Boolean).length
 
   useEffect(() => {
-    supabase.from('job_categories').select('id, name').order('sort_order')
+    supabase.from('job_categories').select('*').order('sort_order')
       .then(({ data }) => setCategories(data || []))
   }, [])
 
@@ -52,12 +54,8 @@ export default function CandidateFilters({ filters, onChange }) {
   return (
     <div className="flex flex-col gap-2">
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-        {select('job', 'Any job', <>
-          {categories.map(c => <option key={c.id} value={`cat:${c.id}`}>{c.name}</option>)}
-          <optgroup label="Other website trades">
-            {WEBSITE_ONLY_TRADES.map(t => <option key={t} value={`trade:${t}`}>{t}</option>)}
-          </optgroup>
-        </>)}
+        <SearchSelect label="Any job" placeholder="Any job" value={filters.job} onChange={job => onChange({ ...filters, job })}
+          groups={[...categoryOptions(categories, c => `cat:${c.id}`), { label: 'Other website trades', options: WEBSITE_ONLY_TRADES.map(t => ({ value: `trade:${t}`, label: t })) }]} />
         {select('country', 'Any country', PREFERRED_COUNTRIES.map(c => <option key={c} value={c}>{c}</option>))}
         {select('experience', 'Any experience', EXPERIENCE_OPTIONS.map(x => <option key={x} value={x}>{x}</option>))}
         {select('availability', 'Any availability', <>

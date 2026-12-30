@@ -571,6 +571,9 @@ export default function CandidateDetail({ candidate: initialCandidate, onClose, 
             {candidate.address && (
               <p className="text-slate-500 text-xs mt-1">{candidate.address}</p>
             )}
+            {candidate.current_location && (
+              <p className="text-slate-500 text-xs mt-1">📍 {candidate.current_location}</p>
+            )}
             {candidate.sub_agents?.full_name && (
               <p className="text-indigo-400 text-xs font-semibold mt-1">Sub Agent: {candidate.sub_agents.full_name}</p>
             )}
@@ -633,6 +636,7 @@ CandidateDetail.propTypes = {
     date_of_birth: PropTypes.string,
     dob:           PropTypes.string,
     address:       PropTypes.string,
+    current_location: PropTypes.string,
     agents:        PropTypes.shape({ full_name: PropTypes.string }),
   }).isRequired,
   onClose: PropTypes.func.isRequired,

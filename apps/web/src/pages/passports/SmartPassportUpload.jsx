@@ -1,3 +1,6 @@
+import SearchSelect from '../../components/SearchSelect'
+import LocationInput from '../../components/LocationInput'
+import { categoryOptions } from '../../lib/jobGroups'
 import PropTypes from 'prop-types'
 import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../../lib/supabase'
@@ -340,6 +343,7 @@ export default function SmartPassportUpload({ open, onClose, onSaved }) {
           phone:           form.phone || null,
           nationality:     form.nationality || null,
           address:         form.address || null,
+          current_location: form.current_location || null,
           date_of_birth:   form.date_of_birth || null,
           job_category_id: selectedCat?.id || null,
           ...(isOtherCategory(selectedCat) && { specific_role: otherRole.trim() }),
@@ -501,6 +505,7 @@ export default function SmartPassportUpload({ open, onClose, onSaved }) {
             <Field label="Full Name" value={form.full_name} onChange={v => set('full_name', v)} placeholder="As on passport" required />
             <Field label="Phone" value={form.phone} onChange={v => set('phone', v)} placeholder="01XXXXXXXXX" />
             <Field label="Nationality" value={form.nationality} onChange={v => set('nationality', v)} />
+            <LocationInput value={form.current_location || ''} onChange={v => set('current_location', v)} />
             <Field label="Date of Birth" value={form.date_of_birth} onChange={v => set('date_of_birth', v)} type="date" />
             <Field label="Address" value={form.address} onChange={v => set('address', v)} placeholder="Current address" />
 
@@ -550,26 +555,9 @@ export default function SmartPassportUpload({ open, onClose, onSaved }) {
             <span className="text-xs text-slate-600">(optional)</span>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 max-h-72 overflow-y-auto pr-1 mb-5">
-            {categories.map(cat => (
-              <button
-                key={cat.id}
-                onClick={() => setSelectedCat(selectedCat?.id === cat.id ? null : cat)}
-                className={`
-                  flex items-center gap-2.5 px-3 py-3 rounded-xl border text-left text-sm font-medium transition-all
-                  ${selectedCat?.id === cat.id
-                    ? 'bg-indigo-500/20 border-indigo-500/60 text-indigo-200'
-                    : 'bg-slate-800/60 border-slate-700 text-slate-300 hover:border-slate-600'
-                  }
-                `}
-              >
-                <span className="text-lg leading-none">{cat.icon}</span>
-                <span className="text-xs leading-tight">{cat.name}</span>
-                {selectedCat?.id === cat.id && (
-                  <Check size={12} className="ml-auto text-indigo-400 shrink-0" />
-                )}
-              </button>
-            ))}
+          <div className="mb-4">
+            <SearchSelect label="Job category" placeholder="No job category" value={selectedCat?.id || ''} groups={categoryOptions(categories)}
+              onChange={v => setSelectedCat(categories.find(c => c.id === v) || null)} />
           </div>
 
           {selectedCat && (

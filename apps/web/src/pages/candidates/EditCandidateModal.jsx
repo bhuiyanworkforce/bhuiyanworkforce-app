@@ -1,3 +1,6 @@
+import SearchSelect from '../../components/SearchSelect'
+import LocationInput from '../../components/LocationInput'
+import { categoryOptions } from '../../lib/jobGroups'
 import PropTypes from 'prop-types'
 import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
@@ -20,6 +23,7 @@ export default function EditCandidateModal({ candidate, onClose, onSaved }) {
     phone:         candidate.phone         || '',
     nationality:   candidate.nationality   || 'Bangladeshi',
     address:       candidate.address       || '',
+    current_location: candidate.current_location || '',
     date_of_birth: candidate.date_of_birth || '',
     sub_agent_id:      initialChoice,
     job_category_id:   candidate.job_category_id   || '',
@@ -42,7 +46,7 @@ export default function EditCandidateModal({ candidate, onClose, onSaved }) {
   useEffect(() => {
     supabase.from('sub_agents').select('id, full_name').order('full_name')
       .then(({ data }) => setAgents(data || []))
-    supabase.from('job_categories').select('id, name, icon').order('sort_order')
+    supabase.from('job_categories').select('*').order('sort_order')
       .then(({ data }) => setCategories(data || []))
   }, [])
 
@@ -71,7 +75,7 @@ export default function EditCandidateModal({ candidate, onClose, onSaved }) {
     }
 
     const changedOther =
-      ['full_name', 'phone', 'nationality', 'address'].some(k => (form[k] || '') !== (candidate[k] || '')) ||
+      ['full_name', 'phone', 'nationality', 'address', 'current_location'].some(k => (form[k] || '') !== (candidate[k] || '')) ||
       (form.date_of_birth || '') !== (candidate.date_of_birth || '') ||
       (form.job_category_id || '') !== (candidate.job_category_id || '') ||
       (otherSelected && otherRole.trim() !== (candidate.specific_role || ''))
@@ -184,6 +188,7 @@ export default function EditCandidateModal({ candidate, onClose, onSaved }) {
           </div>
 
           {/* FIX L63: label associated via htmlFor + id */}
+          <LocationInput value={form.current_location} onChange={v => set('current_location', v)} />
           <div>
             <label
               htmlFor="edit-candidate-sub_agent_id"
@@ -191,17 +196,8 @@ export default function EditCandidateModal({ candidate, onClose, onSaved }) {
             >
               Sub Agent
             </label>
-            <select
-              id="edit-candidate-sub_agent_id"
-              value={form.sub_agent_id}
-              onChange={e => set('sub_agent_id', e.target.value)}
-              disabled={subAgentLocked}
-              className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-sm text-slate-100 focus:outline-none focus:border-emerald-500 disabled:opacity-60"
-            >
-              {!(fromWebsite && ownerAssigned) && <option value="">No sub agent</option>}
-              {(isOwner || ownerAssigned) && <option value="owner">Owner</option>}
-              {agents.map(a => <option key={a.id} value={a.id}>{a.full_name}</option>)}
-            </select>
+            <SearchSelect id="edit-candidate-job_category_id" value={form.job_category_id || ''} placeholder="No job category"
+              onChange={v => set('job_category_id', v)} groups={categoryOptions(categories)} />
             {subAgentLocked && (
               <p className="text-amber-400 text-xs mt-1.5">
                 This candidate is assigned to the owner. Only the owner can change this.
