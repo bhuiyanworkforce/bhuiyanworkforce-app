@@ -200,14 +200,16 @@ app.post('/status-update', async (c) => {
       })
     }
 
-    // Bell notification goes to the sub-agent's login if they have one;
-    // otherwise fall back to the staff member who made the change.
-    await supabase.from('notifications').insert({
-      user_id: subAgent?.profile_id ?? user.id,
-      title: 'Passport Updated',
-      message: `${candidateName}'s passport moved to ${new_status.replaceAll('_', ' ')}`,
-      type: 'info',
-    })
+    // A linked sub agent gets the bell notice from the database trigger
+    // (20261231000003). Without a linked login, tell the staff member.
+    if (!subAgent?.profile_id) {
+      await supabase.from('notifications').insert({
+        user_id: user.id,
+        title: 'Passport Updated',
+        message: `${candidateName}'s passport moved to ${new_status.replaceAll('_', ' ')}`,
+        type: 'info',
+      })
+    }
 
     return c.json({ success: true })
   } catch (err) {
