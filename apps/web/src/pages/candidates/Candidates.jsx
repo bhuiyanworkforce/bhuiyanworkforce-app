@@ -241,7 +241,7 @@ export default function Candidates() {
                         <div className="w-10 h-10 rounded-full bg-emerald-500/15 flex items-center justify-center text-emerald-400 font-bold text-sm flex-none">
                           {c.full_name?.[0]?.toUpperCase()}
                         </div>
-                        <div className="flex-1 min-w-0">
+                        <div className="flex-1 min-w-0 text-left">
                           <p className="text-slate-200 text-sm font-semibold truncate">{c.full_name}</p>
                           <p className="text-slate-500 text-xs truncate">{[c.phone, c.specific_role || c.nationality].filter(Boolean).join(' · ')}</p>
                           {c.preferred_countries?.length > 0 && (
@@ -255,12 +255,12 @@ export default function Candidates() {
                             <p className="text-emerald-400 text-xs font-semibold mt-0.5">Assigned to Owner</p>
                           )}
                         </div>
-                        <div className="flex flex-col items-end gap-1.5 flex-none">
+                        <div className="flex flex-col items-end gap-1.5 flex-none max-w-[45%]">
                           <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${stageColor(c.status || 'new')}`}>
                             {stageLabel(c.status || 'new')}
                           </span>
                           {c.job_categories && (
-                            <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${c.job_categories.color}`}>
+                            <span className={`max-w-full truncate text-[10px] px-2 py-0.5 rounded-full font-medium ${c.job_categories.color}`}>
                               {c.job_categories.icon} {categoryLabel(c)}
                             </span>
                           )}
