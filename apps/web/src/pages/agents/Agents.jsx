@@ -124,10 +124,10 @@ function AddAgentModal({ agent, onClose, onSaved }) {
           </label>
 
           <div className="grid grid-cols-2 gap-3">
-            <label className="flex flex-col gap-1">
+            <div className="flex flex-col gap-1">
               <span className="text-xs text-slate-500 font-semibold">Country</span>
               <CountryPicker value={form.country} onChange={v => set('country', v)} className={inputClass} />
-            </label>
+            </div>
             <label className="flex flex-col gap-1">
               <span className="text-xs text-slate-500 font-semibold">Corridor</span>
               <input value={form.corridor} onChange={e => set('corridor', e.target.value)} placeholder="e.g. Serbia placement chain" className={inputClass} />

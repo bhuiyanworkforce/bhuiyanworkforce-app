@@ -2,7 +2,7 @@ import PropTypes from 'prop-types'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { safeDelete } from '../../lib/utils'
-import { PREFERRED_COUNTRIES } from '../../lib/constants'
+import CountryPicker from '../../components/CountryPicker'
 import { visaProcess, currentStepIndex } from '../../lib/visaProcesses'
 import VisaExtras from './VisaExtras'
 import VisaChecklist from './VisaChecklist'
@@ -173,11 +173,8 @@ export default function VisaDetail({ visa: initialVisa, onClose, onUpdated, view
             ))}
             <div>
               <label htmlFor="edit-country" className="text-xs text-slate-500 block mb-1">Country</label>
-              <select id="edit-country" value={editForm.country} onChange={e => setEditForm(f => ({ ...f, country: e.target.value }))}
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-amber-500">
-                {!PREFERRED_COUNTRIES.includes(editForm.country) && <option value={editForm.country}>{editForm.country}</option>}
-                {PREFERRED_COUNTRIES.map(c => <option key={c} value={c}>{c}</option>)}
-              </select>
+              <CountryPicker id="edit-country" value={editForm.country} onChange={v => setEditForm(f => ({ ...f, country: v }))}
+                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-slate-100" />
             </div>
             <EmployerSelect country={editForm.country || ''} value={editForm.employer_id} onChange={v => setEditForm(f => ({ ...f, employer_id: v }))} />
             <div>

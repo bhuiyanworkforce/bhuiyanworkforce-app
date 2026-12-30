@@ -1,11 +1,12 @@
 import PropTypes from 'prop-types'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
+import { countryKey } from '../../lib/employerOptions'
 import { visaProcess } from '../../lib/visaProcesses'
 
 // "UAE" and "United Arab Emirates" share one process; countries without their own compare by name.
 function sameCountry(a, b) {
-  const clean = v => (v || '').trim().toLowerCase()
+  const clean = countryKey
   if (!clean(a) || !clean(b)) return false
   const process = visaProcess(a)
   return clean(a) === clean(b) || (process === visaProcess(b) && process !== visaProcess(''))

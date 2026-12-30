@@ -3,7 +3,7 @@ import { categoryOptions } from '../../lib/jobGroups'
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
-import { PREFERRED_COUNTRIES } from '../../lib/constants'
+import CountryPicker from '../../components/CountryPicker'
 import { visaProcess } from '../../lib/visaProcesses'
 import { sameCountry } from '../../lib/checklist'
 
@@ -64,12 +64,9 @@ export default function Checklists() {
   return (
     <div className="flex flex-col gap-4">
       <h1 className="text-2xl font-extrabold text-slate-100">Checklists</h1>
-      <label className="text-xs text-slate-500">Country
-        <select value={country} onChange={e => { setCountry(e.target.value); setForm(EMPTY) }} className={input}>
-          <option value="">All countries</option>
-          {PREFERRED_COUNTRIES.map(c => <option key={c} value={c}>{c}</option>)}
-        </select>
-      </label>
+      <div className="text-xs text-slate-500">Country
+        <CountryPicker value={country} onChange={v => { setCountry(v); setForm(EMPTY) }} placeholder="All countries" className={input} />
+      </div>
       {error && <p role="alert" className="text-red-400 text-sm">{error}</p>}
       <div className={card}>
         {shown.length === 0 && <p className="text-slate-500 text-sm">No items yet</p>}

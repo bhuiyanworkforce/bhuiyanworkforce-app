@@ -2,7 +2,7 @@ import PropTypes from 'prop-types'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { X } from 'lucide-react'
-import { PREFERRED_COUNTRIES } from '../../lib/constants'
+import CountryPicker from '../../components/CountryPicker'
 import EmployerSelect from './EmployerSelect'
 import { visaProcess } from '../../lib/visaProcesses'
 
@@ -114,13 +114,10 @@ export default function AddVisaModal({ onClose, onSaved }) {
                 {VISA_TYPES.map(t=><option key={t} value={t}>{t}</option>)}
               </select>
             </label>
-            <label className="flex flex-col gap-1">
+            <div className="flex flex-col gap-1">
               <span className="text-xs text-slate-500 font-semibold">Country *</span>
-              <select value={form.country} onChange={e=>set('country',e.target.value)} className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-indigo-500">
-                <option value="">— Select Country —</option>
-                {PREFERRED_COUNTRIES.map(c=><option key={c} value={c}>{c}</option>)}
-              </select>
-            </label>
+              <CountryPicker value={form.country} onChange={v=>set('country',v)} className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-slate-100" />
+            </div>
           </div>
           <EmployerSelect country={form.country} value={form.employer_id} onChange={v=>set('employer_id',v)} />
           {form.country && (

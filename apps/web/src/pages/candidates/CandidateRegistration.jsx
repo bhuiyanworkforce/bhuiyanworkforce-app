@@ -1,7 +1,8 @@
 import PropTypes from 'prop-types'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
-import { ANY_COUNTRY, AVAILABILITY_OPTIONS, EXPERIENCE_OPTIONS, PREFERRED_COUNTRIES } from '../../lib/constants'
+import { ANY_COUNTRY, AVAILABILITY_OPTIONS, EXPERIENCE_OPTIONS } from '../../lib/constants'
+import { COUNTRIES, countryKey, listCountry } from '../../lib/employerOptions'
 
 const inputClass = 'w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-indigo-500'
 const day = (v) => (v ? new Date(v).toLocaleDateString() : null)
@@ -12,6 +13,7 @@ export default function CandidateRegistration({ candidate, role, viewOnly, onCha
   const [passportNo, setPassportNo] = useState('')
   const [passportLoaded, setPassportLoaded] = useState(false)
   const [form, setForm] = useState(null) // non-null while editing
+  const [countrySearch, setCountrySearch] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
@@ -46,7 +48,7 @@ export default function CandidateRegistration({ candidate, role, viewOnly, onCha
     setForm({
       specific_role: candidate.specific_role || '',
       experience: candidate.experience || '',
-      preferred_countries: candidate.preferred_countries || [],
+      preferred_countries: (candidate.preferred_countries || []).map(listCountry),
       passport_expiry: candidate.passport_expiry || '',
       passport_no: passportNo,
     })
@@ -143,8 +145,12 @@ export default function CandidateRegistration({ candidate, role, viewOnly, onCha
           </select>
           <fieldset>
             <legend className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Preferred countries</legend>
+            <input type="search" aria-label="Search countries" placeholder="Search countries…" className={`${inputClass} mb-2`}
+              value={countrySearch} onChange={e => setCountrySearch(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') e.preventDefault() }} />
+            {form.preferred_countries.length > 0 && <p className="text-xs text-indigo-300 mb-2">Selected: {form.preferred_countries.join(', ')}</p>}
             <div className="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto">
-              {[ANY_COUNTRY, ...PREFERRED_COUNTRIES].map(c => (
+              {[ANY_COUNTRY, ...COUNTRIES].filter(c => `${c} ${countryKey(c)}`.toLowerCase().includes(countryKey(countrySearch))).map(c => (
                 <label key={c} className="flex items-center gap-2 text-xs text-slate-300">
                   <input type="checkbox" checked={form.preferred_countries.includes(c)} onChange={() => toggleCountry(c)} /> {c}
                 </label>

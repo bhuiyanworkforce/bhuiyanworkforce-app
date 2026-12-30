@@ -1,3 +1,4 @@
+import CountryPicker from '../../components/CountryPicker'
 import SearchSelect from '../../components/SearchSelect'
 import { categoryOptions } from '../../lib/jobGroups'
 import PropTypes from 'prop-types'
@@ -5,7 +6,7 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import {
   ANY_COUNTRY, AVAILABILITY_OPTIONS, EXPERIENCE_OPTIONS,
-  PREFERRED_COUNTRIES, WEBSITE_ONLY_TRADES,
+  WEBSITE_ONLY_TRADES,
 } from '../../lib/constants'
 
 export const EMPTY_FILTERS = { job: '', country: '', experience: '', availability: '', passport: '', review: '' }
@@ -56,7 +57,7 @@ export default function CandidateFilters({ filters, onChange }) {
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
         <SearchSelect className={selectClass} label="Any job" placeholder="Any job" value={filters.job} onChange={job => onChange({ ...filters, job })}
           groups={[...categoryOptions(categories, c => `cat:${c.id}`), { label: 'Other website trades', options: WEBSITE_ONLY_TRADES.map(t => ({ value: `trade:${t}`, label: t })) }]} />
-        {select('country', 'Any country', PREFERRED_COUNTRIES.map(c => <option key={c} value={c}>{c}</option>))}
+        <CountryPicker className={selectClass} label="Any country" placeholder="Any country" value={filters.country} onChange={country => onChange({ ...filters, country })} />
         {select('experience', 'Any experience', EXPERIENCE_OPTIONS.map(x => <option key={x} value={x}>{x}</option>))}
         {select('availability', 'Any availability', <>
           {AVAILABILITY_OPTIONS.map(a => <option key={a.key} value={a.key}>{a.label}</option>)}

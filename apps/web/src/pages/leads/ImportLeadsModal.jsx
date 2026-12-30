@@ -185,10 +185,10 @@ export default function ImportLeadsModal({ onClose, onImported }) {
                 <span className="text-xs text-slate-500 font-semibold">Source for rows that have none (link or note)</span>
                 <input value={defaultSource} onChange={e => setDefaultSource(e.target.value)} placeholder="e.g. Romania hiring list, Nov 2026" className={inputClass} />
               </label>
-              <label className="flex flex-col gap-1">
+              <div className="flex flex-col gap-1">
                 <span className="text-xs text-slate-500 font-semibold">Country for rows that have none</span>
                 <CountryPicker value={defaultCountry} onChange={setDefaultCountry} className={inputClass} />
-              </label>
+              </div>
               <label className="flex flex-col gap-1">
                 <span className="text-xs text-slate-500 font-semibold">Found through</span>
                 <select value={sourceType} onChange={e => setSourceType(e.target.value)} className={inputClass}>

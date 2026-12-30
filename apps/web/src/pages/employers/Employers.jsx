@@ -126,10 +126,10 @@ function AddEmployerModal({ onClose, onSaved, employer = null }) {
           </label>
 
           <div className="grid grid-cols-2 gap-3">
-            <label className="flex flex-col gap-1">
+            <div className="flex flex-col gap-1">
               <span className="text-xs text-slate-500 font-semibold">Country</span>
               <CountryPicker value={form.country} onChange={v => set('country', v)} className={inputClass} />
-            </label>
+            </div>
             <label className="flex flex-col gap-1">
               <span className="text-xs text-slate-500 font-semibold">Industry</span>
               <select value={form.industry} onChange={e => set('industry', e.target.value)} className={inputClass}>

@@ -5,6 +5,9 @@ import { downloadTermsSheet, feeTotal } from '../../lib/termsPdf'
 import { whatsappUrl } from '../../lib/utils'
 import { qrDataUrl } from '../../lib/qr'
 import { downloadQrCard } from '../../lib/qrDownload'
+import CountryPicker from '../../components/CountryPicker'
+import SearchSelect from '../../components/SearchSelect'
+import { countryKey, listCountry } from '../../lib/employerOptions'
 
 const FIELDS = [
   ['job', 'Job (পদ)', true], ['employer', 'Employer', true], ['country', 'Country', true],
@@ -26,6 +29,8 @@ export default function CandidateExtras({ candidate, role }) {
   const [link, setLink] = useState(null)
   const [arrived, setArrived] = useState(candidate.arrived_on || '')
   const [form, setForm] = useState(null)
+  const [employers, setEmployers] = useState([])
+  const [assigned, setAssigned] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [showQr, setShowQr] = useState(false)
@@ -34,11 +39,20 @@ export default function CandidateExtras({ candidate, role }) {
     const fresh = await supabase.from('candidates').select('arrived_on').eq('id', candidate.id).maybeSingle()
     if (fresh.data) setArrived(fresh.data.arrived_on || '')
     if (!canMoney) return
-    const [s, l] = await Promise.all([
+    const [s, l, e, v] = await Promise.all([
       supabase.from('candidate_terms').select('*').eq('candidate_id', candidate.id).order('created_at', { ascending: false }),
       supabase.from('candidate_status_links').select('*').eq('candidate_id', candidate.id).maybeSingle(),
+      supabase.rpc('employer_options'),
+      supabase.from('visa_applications').select('employer_id, country').eq('candidate_id', candidate.id)
+        .not('employer_id', 'is', null).not('status', 'in', '(rejected,cancelled)')
+        .order('created_at', { ascending: false }).limit(1),
     ])
-    if (s.error || l.error) { setError((s.error || l.error).message); return }
+    const failed = [s, l, e, v].find(r => r.error)
+    if (failed) { setError(failed.error.message); return }
+    setEmployers(e.data || [])
+    const visa = v.data?.[0]
+    const match = visa && (e.data || []).find(x => x.id === visa.employer_id)
+    setAssigned(match ? { employer: match.company_name, country: listCountry(match.country || visa.country) } : null)
     setSheets(s.data || [])
     setLink(l.data)
   }
@@ -63,12 +77,32 @@ export default function CandidateExtras({ candidate, role }) {
   const latest = sheets[0]
 
   function startSheet() {
-    setForm(latest ? { ...latest.details, fees: latest.details.fees.map(f => ({ ...f })) } : { fees: [{ ...EMPTY_FEE }] })
+    const base = latest ? { ...latest.details, fees: latest.details.fees.map(f => ({ ...f })) } : { fees: [{ ...EMPTY_FEE }] }
+    // The current assignment wins over what an older sheet said.
+    setForm({ ...base, ...assigned })
+  }
+  // Fill the form if the assignment arrives after it was opened.
+  useEffect(() => {
+    if (assigned) setForm(f => f && { ...f, employer: f.employer || assigned.employer, country: f.country || assigned.country })
+  }, [assigned])
+
+  function pickEmployer(id) {
+    const chosen = employers.find(x => x.id === id)
+    setForm(f => ({ ...f, employer: chosen?.company_name || '', country: listCountry(chosen?.country) || f.country }))
+  }
+  // Changing the country clears an employer that is in another one.
+  function pickCountry(country) {
+    setForm(f => {
+      const chosen = employers.find(x => x.company_name === f.employer)
+      const clash = chosen?.country && countryKey(chosen.country) !== countryKey(country)
+      return { ...f, country, employer: clash ? '' : f.employer }
+    })
   }
   const setFee = (i, key, value) => setForm(f => ({ ...f, fees: f.fees.map((x, j) => j === i ? { ...x, [key]: value } : x) }))
 
   async function saveSheet(e) {
     e.preventDefault()
+    if (!form.employer || !form.country) { setError('Choose the employer and country.'); return }
     const fees = form.fees.filter(f => f.label.trim())
     if (!fees.length || fees.some(f => f.amount === '' || Number(f.amount) < 0)) {
       setError('List every fee with its amount. If the worker pays nothing, add one line with 0.')
@@ -98,6 +132,22 @@ export default function CandidateExtras({ candidate, role }) {
 
   if (!canArrival) return null
 
+  // The sheet stores the employer's name; the drop-down works with ids.
+  const picked = employers.find(x => x.company_name === form?.employer && countryKey(x.country) === countryKey(form?.country))
+    || employers.find(x => x.company_name === form?.employer)
+  const employerChoices = employers.map(x => ({ value: x.id, label: x.country ? `${x.company_name} (${x.country})` : x.company_name }))
+  if (form?.employer && !picked) employerChoices.unshift({ value: 'saved', label: form.employer })
+
+  const dropdown = (key, label) => (
+    <div key={key} className="text-xs text-slate-500 flex flex-col gap-1">{label} *
+      {key === 'employer' ? (
+        <SearchSelect label={label} className={input} placeholder="Select employer"
+          value={picked?.id || (form.employer ? 'saved' : '')} groups={[{ label: '', options: employerChoices }]}
+          onChange={id => id !== 'saved' && pickEmployer(id)} />
+      ) : <CountryPicker label={label} className={input} value={form.country || ''} onChange={pickCountry} />}
+    </div>
+  )
+
   return (
     <div className="flex flex-col gap-3">
       {error && <p role="alert" className="text-red-400 text-sm">{error}</p>}
@@ -124,7 +174,7 @@ export default function CandidateExtras({ candidate, role }) {
           )}
           {form && (
             <form onSubmit={saveSheet} className="flex flex-col gap-2">
-              {FIELDS.map(([key, label, required]) => (
+              {FIELDS.map(([key, label, required]) => key === 'employer' || key === 'country' ? dropdown(key, label) : (
                 <label key={key} className="text-xs text-slate-500 flex flex-col gap-1">{label}{required ? ' *' : ''}
                   <input className={input} required={required} value={form[key] || ''} onChange={e => setForm(f => ({ ...f, [key]: e.target.value }))} />
                 </label>

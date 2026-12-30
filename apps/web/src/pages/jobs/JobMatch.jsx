@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import CountryPicker from '../../components/CountryPicker'
+import { countryKey } from '../../lib/employerOptions'
 import { supabase } from '../../lib/supabase'
 import { fetchAll } from '../../lib/fetchAll'
 import { whatsappUrl } from '../../lib/utils'
@@ -25,7 +27,7 @@ export default function JobMatch() {
   const limit = new Date()
   limit.setMonth(limit.getMonth() + Number(months))
   const minDate = limit.toLocaleDateString('en-CA')
-  const prefers = c => country.trim() && [].concat(c.preferred_countries ?? []).some(x => has(x, country))
+  const prefers = c => country.trim() && [].concat(c.preferred_countries ?? []).some(x => countryKey(x) === countryKey(country))
   const matches = !trade.trim() ? [] : (rows ?? [])
     .filter(c => !['placed', 'traveling', 'rejected'].includes(c.status))
     .filter(c => !(c.visa_applications ?? []).some(v => !['rejected', 'cancelled'].includes(v.status)))
@@ -38,7 +40,7 @@ export default function JobMatch() {
       <h1 className="text-2xl font-extrabold text-slate-100">Job matching</h1>
       {error && <p role="alert" className="text-red-400 text-sm">{error}</p>}
       <input className={field} aria-label="Trade" placeholder="Trade, e.g. welder" value={trade} onChange={e => setTrade(e.target.value)} />
-      <input className={field} aria-label="Country" placeholder="Country, e.g. Romania" value={country} onChange={e => setCountry(e.target.value)} />
+      <CountryPicker className={field} placeholder="Any country" value={country} onChange={setCountry} />
       <div className="flex gap-3">
         <input className={field} type="number" min="1" aria-label="Workers needed" placeholder="Workers needed" value={needed} onChange={e => setNeeded(e.target.value)} />
         <select className={field} aria-label="Passport validity" value={months} onChange={e => setMonths(e.target.value)}>

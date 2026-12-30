@@ -266,12 +266,12 @@ function AddLeadModal({ onClose, onSaved }) {
   }
 
   const field = (key, text, props = {}) => (
-    <label className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1">
       <span className="text-xs text-slate-500 font-semibold">{text}</span>
       {key === 'country'
         ? <CountryPicker value={form.country} onChange={v => set('country', v)} className={inputClass} />
         : <input value={form[key]} onChange={e => set(key, e.target.value)} className={inputClass} {...props} />}
-    </label>
+    </div>
   )
 
   return (
@@ -861,12 +861,12 @@ function EditLeadModal({ lead, onClose, onSaved }) {
   }
 
   const field = (key, text, props = {}) => (
-    <label className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1">
       <span className="text-xs text-slate-500 font-semibold">{text}</span>
       {key === 'country'
         ? <CountryPicker value={form.country} onChange={v => set('country', v)} className={inputClass} />
         : <input value={form[key]} onChange={e => set(key, e.target.value)} className={inputClass} {...props} />}
-    </label>
+    </div>
   )
 
   return (
