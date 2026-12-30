@@ -1,5 +1,5 @@
 import PropTypes from 'prop-types'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { safeDelete } from '../../lib/utils'
 import CountryPicker from '../../components/CountryPicker'
@@ -51,10 +51,12 @@ export default function VisaDetail({ visa: initialVisa, onClose, onUpdated, view
     deadline:  initialVisa.deadline  || '',
     notes:     initialVisa.notes     || '',
     employer_id: initialVisa.employer_id || '',
+    employer_job_id: initialVisa.employer_job_id || '',
   })
   const [saving, setSaving] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
+  const setDemand = useCallback(v => setEditForm(f => ({ ...f, employer_job_id: v })), [])
   const { profile } = useAuth()
   const [employerName, setEmployerName] = useState('')
   useEffect(() => {
@@ -115,7 +117,7 @@ export default function VisaDetail({ visa: initialVisa, onClose, onUpdated, view
 
   async function saveEdit() {
     setSaving(true)
-    const patch = { ...editForm, deadline: editForm.deadline || null, employer_id: editForm.employer_id || null }
+    const patch = { ...editForm, deadline: editForm.deadline || null, employer_id: editForm.employer_id || null, employer_job_id: editForm.employer_job_id || null }
     // A new country means a different process, so the old step no longer applies.
     if (patch.country !== visa.country) patch.step_key = null
     if (await update(patch)) setEditing(false)
@@ -176,7 +178,7 @@ export default function VisaDetail({ visa: initialVisa, onClose, onUpdated, view
               <CountryPicker id="edit-country" value={editForm.country} onChange={v => setEditForm(f => ({ ...f, country: v }))}
                 className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-slate-100" />
             </div>
-            <EmployerSelect country={editForm.country || ''} value={editForm.employer_id} onChange={v => setEditForm(f => ({ ...f, employer_id: v }))} />
+            <EmployerSelect country={editForm.country || ''} value={editForm.employer_id} onChange={v => setEditForm(f => ({ ...f, employer_id: v }))} demand={editForm.employer_job_id} onDemandChange={setDemand} />
             <div>
               <label htmlFor="edit-deadline" className="text-xs text-slate-500 block mb-1">Target date</label>
               <input id="edit-deadline" type="date" value={editForm.deadline} onChange={e => setEditForm(f => ({ ...f, deadline: e.target.value }))}

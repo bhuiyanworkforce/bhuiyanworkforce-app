@@ -7,6 +7,7 @@ import { qrDataUrl } from '../../lib/qr'
 import { downloadQrCard } from '../../lib/qrDownload'
 import CountryPicker from '../../components/CountryPicker'
 import SearchSelect from '../../components/SearchSelect'
+import { SHEET_KEYS, sheetFromDemand } from '../../lib/demandTerms'
 import { countryKey, listCountry } from '../../lib/employerOptions'
 
 const FIELDS = [
@@ -43,7 +44,7 @@ export default function CandidateExtras({ candidate, role }) {
       supabase.from('candidate_terms').select('*').eq('candidate_id', candidate.id).order('created_at', { ascending: false }),
       supabase.from('candidate_status_links').select('*').eq('candidate_id', candidate.id).maybeSingle(),
       supabase.rpc('employer_options'),
-      supabase.from('visa_applications').select('employer_id, country').eq('candidate_id', candidate.id)
+      supabase.from('visa_applications').select('employer_id, employer_job_id, country').eq('candidate_id', candidate.id)
         .not('employer_id', 'is', null).not('status', 'in', '(rejected,cancelled)')
         .order('created_at', { ascending: false }).limit(1),
     ])
@@ -52,7 +53,13 @@ export default function CandidateExtras({ candidate, role }) {
     setEmployers(e.data || [])
     const visa = v.data?.[0]
     const match = visa && (e.data || []).find(x => x.id === visa.employer_id)
-    setAssigned(match ? { employer: match.company_name, country: listCountry(match.country || visa.country) } : null)
+    let demand = null
+    if (match && visa.employer_job_id) {
+      const d = await supabase.from('employer_jobs').select('job_title, salary, contract_months, terms').eq('id', visa.employer_job_id).maybeSingle()
+      if (d.error) { setError(d.error.message); return }
+      demand = d.data
+    }
+    setAssigned(match ? { employer: match.company_name, country: listCountry(match.country || visa.country), ...sheetFromDemand(demand) } : null)
     setSheets(s.data || [])
     setLink(l.data)
   }
@@ -78,12 +85,17 @@ export default function CandidateExtras({ candidate, role }) {
 
   function startSheet() {
     const base = latest ? { ...latest.details, fees: latest.details.fees.map(f => ({ ...f })) } : { fees: [{ ...EMPTY_FEE }] }
-    // The current assignment wins over what an older sheet said.
+    // The current assignment wins over what an older sheet said. A demand letter or a
+    // different employer also clears the old terms, so none carry over by mistake.
+    if (assigned && (assigned.job || (base.employer && base.employer !== assigned.employer))) {
+      SHEET_KEYS.forEach(key => delete base[key])
+    }
     setForm({ ...base, ...assigned })
   }
   // Fill the form if the assignment arrives after it was opened.
   useEffect(() => {
-    if (assigned) setForm(f => f && { ...f, employer: f.employer || assigned.employer, country: f.country || assigned.country })
+    if (!assigned) return
+    setForm(f => f && { ...f, ...Object.fromEntries(Object.entries(assigned).filter(([key]) => !f[key])) })
   }, [assigned])
 
   function pickEmployer(id) {
@@ -174,6 +186,7 @@ export default function CandidateExtras({ candidate, role }) {
           )}
           {form && (
             <form onSubmit={saveSheet} className="flex flex-col gap-2">
+              {!assigned?.job && <p className="text-amber-400 text-xs">No demand letter is linked. To fill this automatically, choose one in the worker&apos;s visa application.</p>}
               {FIELDS.map(([key, label, required]) => key === 'employer' || key === 'country' ? dropdown(key, label) : (
                 <label key={key} className="text-xs text-slate-500 flex flex-col gap-1">{label}{required ? ' *' : ''}
                   <input className={input} required={required} value={form[key] || ''} onChange={e => setForm(f => ({ ...f, [key]: e.target.value }))} />

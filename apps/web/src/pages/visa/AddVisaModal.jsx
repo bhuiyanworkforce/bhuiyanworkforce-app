@@ -1,5 +1,5 @@
 import PropTypes from 'prop-types'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { X } from 'lucide-react'
 import CountryPicker from '../../components/CountryPicker'
@@ -10,13 +10,14 @@ import { visaProcess } from '../../lib/visaProcesses'
 const VISA_TYPES = ['Work Permit','Visit Visa','Student Visa','Business Visa','Tourist Visa','Other']
 
 export default function AddVisaModal({ onClose, onSaved }) {
-  const [form, setForm] = useState({ candidate_id:'', passport_id:'', visa_type:'Work Permit', country:'', deadline:'', notes:'', employer_id:'' })
+  const [form, setForm] = useState({ candidate_id:'', passport_id:'', visa_type:'Work Permit', country:'', deadline:'', notes:'', employer_id:'', employer_job_id:'' })
   const [candidates, setCandidates] = useState([])
   const [search, setSearch] = useState('')
   const [passports, setPassports] = useState([])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const set = (k,v) => setForm(p=>({...p,[k]:v}))
+  const setDemand = useCallback(v => setForm(p=>({...p, employer_job_id:v})), [])
 
   useEffect(() => {
     // Candidates with a live application are left out; refused or withdrawn ones come back.
@@ -67,6 +68,7 @@ export default function AddVisaModal({ onClose, onSaved }) {
       status: 'draft',
       step_key: 'selected',
       employer_id: form.employer_id||null,
+      employer_job_id: form.employer_job_id||null,
       created_by: user.id,
     })
     if (err) { setError(err.code === '23505' ? 'This worker already has an active employer.' : err.message); setSaving(false); return }
@@ -119,7 +121,7 @@ export default function AddVisaModal({ onClose, onSaved }) {
               <CountryPicker value={form.country} onChange={v=>set('country',v)} className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-slate-100" />
             </div>
           </div>
-          <EmployerSelect country={form.country} value={form.employer_id} onChange={v=>set('employer_id',v)} />
+          <EmployerSelect country={form.country} value={form.employer_id} onChange={v=>set('employer_id',v)} demand={form.employer_job_id} onDemandChange={setDemand} />
           {form.country && (
             <div className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-slate-400">
               <p className="font-semibold text-slate-300 mb-1">{visaProcess(form.country).name} process</p>
