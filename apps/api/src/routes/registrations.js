@@ -25,6 +25,8 @@ const CATEGORY_BY_TRADE = {
   'Scaffolding & Formwork': 'Scaffolder',
   'Mason & Bricklaying': 'Mason / Bricklayer',
   'Caregiving & Elderly Support': 'Nurse / Caregiver',
+  'Other': 'Other',
+  'Others': 'Other',
 }
 
 const text = (v, max) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null)

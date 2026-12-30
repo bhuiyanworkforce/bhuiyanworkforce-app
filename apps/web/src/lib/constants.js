@@ -150,6 +150,7 @@ export const JOB_CATEGORIES_PRESET = [
   { name: 'Nurse / Caregiver',   icon: '🏥', color: 'bg-rose-500/15 text-rose-400'   },
   { name: 'IT Technician',       icon: '💻', color: 'bg-blue-500/15 text-blue-400'    },
   { name: 'General Labour',      icon: '👷', color: 'bg-gray-500/15 text-gray-400'    },
+  { name: 'Other',               icon: '🧩', color: 'bg-gray-500/15 text-gray-400'    },
 ]
 
 // ─── Candidate registration (values match the website form) ────────────────────

@@ -8,6 +8,8 @@ import {
   Loader, ImageIcon, ArrowLeft
 } from 'lucide-react'
 import Modal from '../../components/Modal'
+import OtherCategoryInput from '../../components/OtherCategoryInput'
+import { isOtherCategory } from '../../lib/jobCategory'
 
 // ── Step constants ────────────────────────────────────────────
 const STEP_UPLOAD   = 'upload'
@@ -168,6 +170,7 @@ export default function SmartPassportUpload({ open, onClose, onSaved }) {
   const [scanError, setScanError] = useState('')
   const [categories, setCategories] = useState([])
   const [selectedCat, setSelectedCat] = useState(null)
+  const [otherRole, setOtherRole] = useState('')
   const [saveError, setSaveError] = useState('')
   const [savedData, setSavedData] = useState(null)
   const [duplicatePassport, setDuplicatePassport] = useState(null)
@@ -212,6 +215,7 @@ export default function SmartPassportUpload({ open, onClose, onSaved }) {
     setScanning(false)
     setScanError('')
     setSelectedCat(null)
+    setOtherRole('')
     setSaveError('')
     setSavedData(null)
     setForm({
@@ -305,6 +309,10 @@ export default function SmartPassportUpload({ open, onClose, onSaved }) {
       setSaveError('Full name and passport number are required')
       return
     }
+    if (isOtherCategory(selectedCat) && !otherRole.trim()) {
+      setSaveError('Write the exact job category')
+      return
+    }
 
     if (!confirmedDuplicate) {
       const passportNo = form.passport_no.trim().toUpperCase()
@@ -334,6 +342,7 @@ export default function SmartPassportUpload({ open, onClose, onSaved }) {
           address:         form.address || null,
           date_of_birth:   form.date_of_birth || null,
           job_category_id: selectedCat?.id || null,
+          ...(isOtherCategory(selectedCat) && { specific_role: otherRole.trim() }),
           created_by:      user?.id,
         })
         .select()
@@ -570,6 +579,12 @@ export default function SmartPassportUpload({ open, onClose, onSaved }) {
               <button onClick={() => setSelectedCat(null)} className="ml-auto text-slate-500 hover:text-slate-300">
                 <X size={14} />
               </button>
+            </div>
+          )}
+
+          {isOtherCategory(selectedCat) && (
+            <div className="mb-4">
+              <OtherCategoryInput id="passport-other_category" value={otherRole} onChange={setOtherRole} />
             </div>
           )}
 

@@ -13,12 +13,14 @@ export async function downloadTermsSheet({ candidate, passportNo, sheet }) {
 <style>
   .inv, .inv * { box-sizing: border-box; margin: 0; padding: 0; }
   .inv { width: 794px; background: #fff; color: #111827; padding: 34px 44px; font-family: 'Noto Sans Bengali', 'Hind Siliguri', Arial, sans-serif; font-size: 12.5px; line-height: 1.45; }
-  .inv .head { display: flex; align-items: center; gap: 14px; border-bottom: 3px solid #C9A24A; padding-bottom: 10px; }
-  .inv .head img { width: 50px; height: 50px; }
-  .inv h1 { font-size: 19px; color: #0B2A5B; }
-  .inv h2 { font-size: 13.5px; color: #0B2A5B; margin: 14px 0 5px; }
+  .inv .head { text-align: center; border-bottom: 3px solid #C9A24A; padding-bottom: 10px; }
+  .inv .head img { display: block; width: 92px; height: 92px; margin: 0 auto 6px; }
+  .inv .co { font-size: 30px; font-weight: 800; color: #0B2A5B; }
+  .inv .web { font-size: 11.5px; color: #6B7280; }
+  .inv h1 { font-size: 18px; color: #0B2A5B; margin-top: 8px; }
+  .inv h2 { font-size: 13.5px; color: #0B2A5B; margin: 11px 0 4px; }
   .inv table { width: 100%; border-collapse: collapse; }
-  .inv td, .inv th { border: 1px solid #D1D5DB; padding: 4px 8px; vertical-align: top; text-align: left; }
+  .inv td, .inv th { border: 1px solid #D1D5DB; padding: 2px 8px; vertical-align: top; text-align: left; }
   .inv th { background: #EEF2F8; }
   .inv .k { width: 210px; color: #4B5563; }
   .inv .r { text-align: right; white-space: nowrap; }
@@ -28,7 +30,9 @@ export async function downloadTermsSheet({ candidate, passportNo, sheet }) {
   .inv .sign div { flex: 1; border-top: 1.5px solid #6B7280; padding-top: 5px; text-align: center; font-size: 11.5px; }
 </style>
 <div class="inv">
-  <div class="head">${logo ? `<img src="${logo}" alt=""/>` : ''}<div><h1>চাকরির শর্ত ও খরচের হিসাব</h1><div>${esc(INVOICE_COMPANY.name)} · ${esc(INVOICE_COMPANY.website)}</div></div></div>
+  <div class="head">${logo ? `<img src="${logo}" alt=""/>` : ''}
+    <div class="co">${esc(INVOICE_COMPANY.name)}</div><div class="web">${esc(INVOICE_COMPANY.website)}</div>
+    <h1>চাকরির শর্ত ও খরচের হিসাব</h1></div>
 
   <h2>কর্মী</h2>
   <table><tbody>${row('নাম', candidate.full_name)}${row('মোবাইল', candidate.phone)}${row('পাসপোর্ট নম্বর', passportNo)}</tbody></table>

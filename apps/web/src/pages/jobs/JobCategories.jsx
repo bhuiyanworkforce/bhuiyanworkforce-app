@@ -9,6 +9,7 @@ import SmartPassportUpload from '../passports/SmartPassportUpload'
 import CandidateDetail from '../candidates/CandidateDetail'
 import { stageColor, stageLabel } from '../candidates/Candidates'
 import { safeDelete } from '../../lib/utils'
+import { isOtherCategory } from '../../lib/jobCategory'
 
 export default function JobCategories() {
   const { profile } = useAuth()
@@ -253,6 +254,9 @@ export default function JobCategories() {
                             <span className={`text-xs px-2 py-0.5 rounded-full ${stageColor(c.status)}`}>
                               {stageLabel(c.status)}
                             </span>
+                            {isOtherCategory(c.job_categories) && c.specific_role && (
+                              <span className="text-xs text-slate-400 truncate">{c.specific_role}</span>
+                            )}
                             {c.sub_agents?.full_name && (
                               <span className="text-xs text-slate-600 truncate">via {c.sub_agents.full_name}</span>
                             )}

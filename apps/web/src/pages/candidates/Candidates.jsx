@@ -15,6 +15,7 @@ import ImportCandidatesModal from './ImportCandidatesModal'
 import SmartPassportUpload from '../passports/SmartPassportUpload'
 import CandidateDetail from './CandidateDetail'
 import { ListSkeleton } from '../../components/Skeleton'
+import { categoryLabel } from '../../lib/jobCategory'
 
 const PAGE_SIZE = 20
 
@@ -260,7 +261,7 @@ export default function Candidates() {
                           </span>
                           {c.job_categories && (
                             <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${c.job_categories.color}`}>
-                              {c.job_categories.icon} {c.job_categories.name}
+                              {c.job_categories.icon} {categoryLabel(c)}
                             </span>
                           )}
                           <ChevronRight size={16} className="text-slate-600" />

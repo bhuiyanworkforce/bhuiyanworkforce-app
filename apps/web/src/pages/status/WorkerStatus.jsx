@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
-import { INVOICE_COMPANY } from '../../lib/invoicePdf'
+import CompanyHeader from '../../components/CompanyHeader'
 
 // Worker-facing, in Bengali.
 const PERMIT = 'কাজের অনুমতি (ওয়ার্ক পারমিট) প্রক্রিয়া'
@@ -43,7 +43,7 @@ export default function WorkerStatus() {
   return (
     <main lang="bn" className="min-h-screen bg-[#050D1A] flex items-center justify-center p-5">
       <div className="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col gap-3">
-        <h1 className="text-slate-100 font-extrabold text-lg">{INVOICE_COMPANY.name}</h1>
+        <CompanyHeader />
         {result?.state !== 'ok' ? (
           <form onSubmit={check} className="flex flex-col gap-3">
             <label className="text-slate-300 text-sm flex flex-col gap-2">আপনার মোবাইল নম্বরের শেষ ৪টি সংখ্যা লিখুন

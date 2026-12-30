@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { downloadTermsSheet, feeTotal } from '../../lib/termsPdf'
 import { qrDataUrl } from '../../lib/qr'
+import { downloadQrCard } from '../../lib/qrDownload'
 
 const FIELDS = [
   ['job', 'Job (পদ)', true], ['employer', 'Employer', true], ['country', 'Country', true],
@@ -162,7 +163,11 @@ export default function CandidateExtras({ candidate, role }) {
           {showQr && link?.enabled && (
             <div className="flex flex-col items-center gap-2">
               <img src={qrDataUrl(statusUrl)} alt="QR code for the worker status page" className="w-48 h-48 rounded-lg bg-white" />
-              <button type="button" className={button} onClick={() => navigator.clipboard.writeText(statusUrl).catch(() => setError(statusUrl))}>Copy link</button>
+              <button type="button" className={button}
+                onClick={() => downloadQrCard({
+                  url: statusUrl, caption: candidate.full_name,
+                  filename: `status-qr-${String(candidate.full_name || 'worker').replace(/[^\p{L}\p{M}\p{N}]+/gu, '_')}.png`,
+                }).catch(err => setError(err.message))}>Download QR</button>
             </div>
           )}
         </section>

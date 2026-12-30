@@ -2,6 +2,8 @@ import PropTypes from 'prop-types'
 import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
 import Modal from '../../components/Modal'
+import OtherCategoryInput from '../../components/OtherCategoryInput'
+import { isOtherCategory } from '../../lib/jobCategory'
 import { useAuth } from '../../hooks/useAuth'
 
 export default function AddCandidateModal({ open, onClose, onSaved }) {
@@ -16,6 +18,8 @@ export default function AddCandidateModal({ open, onClose, onSaved }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [duplicate, setDuplicate] = useState(null)
+  const [otherRole, setOtherRole] = useState('')
+  const otherSelected = isOtherCategory(categories.find(c => c.id === form.job_category_id))
 
   useEffect(() => {
     supabase.from('sub_agents').select('id, full_name').order('full_name')
@@ -28,6 +32,7 @@ export default function AddCandidateModal({ open, onClose, onSaved }) {
     setForm({ full_name: '', phone: '', nationality: 'Bangladeshi', address: '', date_of_birth: '', sub_agent_id: '', job_category_id: '' })
     setError('')
     setDuplicate(null)
+    setOtherRole('')
   }
 
   function handleClose() {
@@ -43,6 +48,7 @@ export default function AddCandidateModal({ open, onClose, onSaved }) {
       sub_agent_id: form.sub_agent_id === 'owner' ? null : form.sub_agent_id || null,
       owner_assigned: form.sub_agent_id === 'owner',
       job_category_id: form.job_category_id || null,
+      ...(otherSelected && { specific_role: otherRole.trim() }),
       created_by: user.id,
     })
     if (error) { setError(error.message); setSaving(false) }
@@ -59,6 +65,7 @@ export default function AddCandidateModal({ open, onClose, onSaved }) {
   // intent when someone "comes back."
   async function handleSave() {
     if (!form.full_name) { setError('Name is required'); return }
+    if (otherSelected && !otherRole.trim()) { setError('Write the exact job category'); return }
     setSaving(true)
     setError('')
 
@@ -171,6 +178,7 @@ export default function AddCandidateModal({ open, onClose, onSaved }) {
             {categories.map(c => <option key={c.id} value={c.id}>{c.icon ? `${c.icon} ` : ''}{c.name}</option>)}
           </select>
         </div>
+        {otherSelected && <OtherCategoryInput id="candidate-field-other_category" value={otherRole} onChange={setOtherRole} />}
         {!duplicate && (
           <button onClick={handleSave} disabled={saving}
             className="w-full bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-bold py-3 rounded-xl disabled:opacity-50">

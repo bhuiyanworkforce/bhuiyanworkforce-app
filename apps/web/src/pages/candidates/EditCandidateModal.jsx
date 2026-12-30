@@ -3,6 +3,8 @@ import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../hooks/useAuth'
 import { X } from 'lucide-react'
+import OtherCategoryInput from '../../components/OtherCategoryInput'
+import { isOtherCategory } from '../../lib/jobCategory'
 
 export default function EditCandidateModal({ candidate, onClose, onSaved }) {
   const { profile } = useAuth()
@@ -27,6 +29,8 @@ export default function EditCandidateModal({ candidate, onClose, onSaved }) {
   const [saving, setSaving]   = useState(false)
   const [error,  setError]    = useState('')
   const set = (k, v) => setForm(p => ({ ...p, [k]: v }))
+  const [otherRole, setOtherRole] = useState(candidate.specific_role || '')
+  const otherSelected = isOtherCategory(categories.find(c => c.id === form.job_category_id))
 
   // FIX: Escape key closes the modal (WCAG 2.1 SC 1.4.13)
   useEffect(() => {
@@ -44,6 +48,12 @@ export default function EditCandidateModal({ candidate, onClose, onSaved }) {
 
   async function handleSave() {
     if (!form.full_name.trim()) { setError('Name is required'); return }
+    // An older website candidate may sit under Other with no text; don't block other edits for that.
+    const categoryChanged = (form.job_category_id || '') !== (candidate.job_category_id || '')
+    if (otherSelected && !otherRole.trim() && (categoryChanged || candidate.specific_role)) {
+      setError('Write the exact job category')
+      return
+    }
     setSaving(true)
     setError('')
     // Empty optional fields must be sent as null, not '' — Postgres rejects an
@@ -57,12 +67,14 @@ export default function EditCandidateModal({ candidate, onClose, onSaved }) {
       name: form.full_name,
       date_of_birth: form.date_of_birth || null,
       job_category_id: form.job_category_id || null,
+      ...(otherSelected && { specific_role: otherRole.trim() || null }),
     }
 
     const changedOther =
       ['full_name', 'phone', 'nationality', 'address'].some(k => (form[k] || '') !== (candidate[k] || '')) ||
       (form.date_of_birth || '') !== (candidate.date_of_birth || '') ||
-      (form.job_category_id || '') !== (candidate.job_category_id || '')
+      (form.job_category_id || '') !== (candidate.job_category_id || '') ||
+      (otherSelected && otherRole.trim() !== (candidate.specific_role || ''))
 
     if (changedOther) {
       const { data: rows, error: err } = await supabase
@@ -214,6 +226,8 @@ export default function EditCandidateModal({ candidate, onClose, onSaved }) {
               {categories.map(c => <option key={c.id} value={c.id}>{c.icon ? `${c.icon} ` : ''}{c.name}</option>)}
             </select>
           </div>
+
+          {otherSelected && <OtherCategoryInput id="edit-candidate-other_category" value={otherRole} onChange={setOtherRole} />}
 
           <button
             onClick={handleSave}
