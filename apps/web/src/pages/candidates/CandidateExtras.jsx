@@ -28,6 +28,7 @@ export default function CandidateExtras({ candidate, role }) {
   const canArrival = canMoney || role === 'assistant'
   const [sheets, setSheets] = useState([])
   const [link, setLink] = useState(null)
+  const [sheetLink, setSheetLink] = useState(null)
   const [arrived, setArrived] = useState(candidate.arrived_on || '')
   const [form, setForm] = useState(null)
   const [employers, setEmployers] = useState([])
@@ -40,13 +41,14 @@ export default function CandidateExtras({ candidate, role }) {
     const fresh = await supabase.from('candidates').select('arrived_on').eq('id', candidate.id).maybeSingle()
     if (fresh.data) setArrived(fresh.data.arrived_on || '')
     if (!canMoney) return
-    const [s, l, e, v] = await Promise.all([
+    const [s, l, e, v, q] = await Promise.all([
       supabase.from('candidate_terms').select('*').eq('candidate_id', candidate.id).order('created_at', { ascending: false }),
       supabase.from('candidate_status_links').select('*').eq('candidate_id', candidate.id).maybeSingle(),
       supabase.rpc('employer_options'),
       supabase.from('visa_applications').select('employer_id, employer_job_id, country').eq('candidate_id', candidate.id)
         .not('employer_id', 'is', null).not('status', 'in', '(rejected,cancelled)')
         .order('created_at', { ascending: false }).limit(1),
+      supabase.from('candidate_terms_links').select('*').eq('candidate_id', candidate.id).maybeSingle(),
     ])
     const failed = [s, l, e, v].find(r => r.error)
     if (failed) { setError(failed.error.message); return }
@@ -62,6 +64,8 @@ export default function CandidateExtras({ candidate, role }) {
     setAssigned(match ? { employer: match.company_name, country: listCountry(match.country || visa.country), ...sheetFromDemand(demand) } : null)
     setSheets(s.data || [])
     setLink(l.data)
+    // Missing until the SQL is run; the rest of the sheet keeps working.
+    setSheetLink(q.error ? null : q.data)
   }
   useEffect(() => { load() }, [candidate.id])
 
@@ -123,12 +127,32 @@ export default function CandidateExtras({ candidate, role }) {
     if (await run(() => supabase.from('candidate_terms').insert({ candidate_id: candidate.id, details: { ...form, fees } }))) setForm(null)
   }
 
+  // The code is created once and never replaced, so printed sheets keep working.
+  async function sheetQrUrl() {
+    const made = await supabase.from('candidate_terms_links')
+      .upsert({ candidate_id: candidate.id }, { onConflict: 'candidate_id', ignoreDuplicates: true })
+    if (made.error) throw made.error
+    const { data, error: readError } = await supabase.from('candidate_terms_links')
+      .select('token, enabled').eq('candidate_id', candidate.id).single()
+    if (readError) throw readError
+    return data.enabled ? `${window.location.origin}/sheet/${data.token}` : ''
+  }
+  const setSheetQr = values => run(() => supabase.from('candidate_terms_links').update(values).eq('candidate_id', candidate.id))
+
   async function print() {
     setBusy(true)
     setError('')
     try {
       const { data } = await supabase.from('passports').select('passport_no').eq('candidate_id', candidate.id).limit(1)
-      await downloadTermsSheet({ candidate, passportNo: data?.[0]?.passport_no, sheet: latest })
+      let sheetUrl = ''
+      let warning = ''
+      if (!phoneOk) warning = 'Add the worker\u2019s phone number and download again.'
+      else {
+        try { sheetUrl = await sheetQrUrl() } catch (err) { warning = err.message }
+      }
+      await downloadTermsSheet({ candidate, passportNo: data?.[0]?.passport_no, sheet: latest, sheetUrl })
+      await load()
+      if (warning) setError(`PDF made without a QR code. ${warning}`)
     } catch (err) {
       setError(err.message || 'Could not create the PDF')
     } finally {
@@ -172,6 +196,19 @@ export default function CandidateExtras({ candidate, role }) {
               Worker pays ৳{feeTotal(latest.details.fees).toLocaleString('en-IN')} ·{' '}
               {latest.signed_at ? `signed ${new Date(latest.signed_at).toLocaleDateString('en-GB')}` : 'not signed yet'}
             </p>
+          )}
+          {sheetLink && !form && (
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs text-slate-500 w-full">
+                {sheetLink.enabled ? 'The QR on the PDF always opens the newest saved version. The worker enters the last 4 digits of their phone.' : 'The QR code on this worker\u2019s sheet is turned off.'}
+              </p>
+              {sheetLink.fail_count >= 5 && (
+                <button type="button" className={button} disabled={busy} onClick={() => setSheetQr({ fail_count: 0 })}>Unlock QR (5 wrong tries)</button>
+              )}
+              <button type="button" className={button} disabled={busy} onClick={() => setSheetQr({ enabled: !sheetLink.enabled })}>
+                {sheetLink.enabled ? 'Turn off QR' : 'Turn on QR'}
+              </button>
+            </div>
           )}
           {!form && (
             <div className="flex flex-wrap gap-2">

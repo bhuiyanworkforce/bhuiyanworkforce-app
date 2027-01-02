@@ -137,6 +137,7 @@ const Receipts         = lazyWithRetry(() => import('./pages/receipts/Receipts')
 const RecycleBin       = lazyWithRetry(() => import('./pages/recyclebin/RecycleBin'),         'recycle-bin')
 const VerifyInvoice       = lazyWithRetry(() => import('./pages/verify/VerifyInvoice'),         'verify-invoice')
 const WorkerStatus     = lazyWithRetry(() => import('./pages/status/WorkerStatus'),           'worker-status')
+const WorkerSheet      = lazyWithRetry(() => import('./pages/status/WorkerSheet'),            'worker-sheet')
 const FollowUps        = lazyWithRetry(() => import('./pages/followups/FollowUps'),           'follow-ups')
 const JobMatch         = lazyWithRetry(() => import('./pages/jobs/JobMatch'),                'job-match')
 const Login            = lazyWithRetry(() => import('./pages/auth/Login'),                  'login')
@@ -166,6 +167,7 @@ export default function App() {
             {/* Public: opened by scanning the QR code on an invoice */}
             <Route path="/verify/:token" element={<VerifyInvoice />} />
             <Route path="/status/:token" element={<WorkerStatus />} />
+            <Route path="/sheet/:token" element={<WorkerSheet />} />
             <Route
               path="/"
               element={
