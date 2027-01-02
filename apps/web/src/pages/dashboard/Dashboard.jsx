@@ -14,6 +14,7 @@ import { DashboardSkeleton } from '../../components/Skeleton'
 import VisaAlertsCard from '../../components/VisaAlertsCard'
 import DueAlertsCard from '../../components/DueAlertsCard'
 import LeadsDueCard from '../../components/LeadsDueCard'
+import { allRows } from '../../lib/fetchAll'
 
 function settled(result, fallback) {
   return result.status === 'fulfilled' ? result.value : fallback
@@ -60,20 +61,20 @@ export default function Dashboard() {
           .not('status', 'in', '("approved","rejected","cancelled")'),
         supabase.from('candidates').select('*', { count: 'exact', head: true }).is('archived_at', null),
         supabase.from('sub_agents').select('*', { count: 'exact', head: true }),
-        supabase.from('passports').select('status'),
+        allRows(() => supabase.from('passports').select('status')),
         supabase.from('passports')
           .select('passport_no, expiry_date, candidates(full_name)', { count: 'exact' })
           .lte('expiry_date', monthsAhead(EXPIRY_WARN_MONTHS, now))
           .gte('expiry_date', now.toLocaleDateString('en-CA'))
           .not('status', 'in', '("returned","cancelled")')
           .order('expiry_date', { ascending: true }).limit(5),
-        hideFinance ? Promise.resolve({ data: [], error: null }) : supabase.from('invoices').select('total, status, due_date'),
+        hideFinance ? Promise.resolve({ data: [], error: null }) : allRows(() => supabase.from('invoices').select('total, status, due_date')),
         supabase.from('passport_workflow_logs')
           .select('to_status, changed_at, passports(passport_no, candidates(full_name)), profiles(full_name)')
           .order('changed_at', { ascending: false }).limit(6),
-        hideFinance ? Promise.resolve({ data: [], error: null }) : supabase.from('cheques').select('amount, type, status').limit(500),
-        hideFinance ? Promise.resolve({ data: [], error: null }) : supabase.from('expenses').select('amount').gte('date',
-          new Date(new Date(nowMs).getFullYear(), new Date(nowMs).getMonth(), 1).toLocaleDateString('en-CA')),
+        hideFinance ? Promise.resolve({ data: [], error: null }) : allRows(() => supabase.from('cheques').select('amount, type, status')),
+        hideFinance ? Promise.resolve({ data: [], error: null }) : allRows(() => supabase.from('expenses').select('amount').gte('date',
+          new Date(new Date(nowMs).getFullYear(), new Date(nowMs).getMonth(), 1).toLocaleDateString('en-CA'))),
         // All-time money received, refunds paid and expenses (computed in the database)
         hideFinance ? Promise.resolve({ data: null, error: null }) : supabase.rpc('finance_summary'),
       ])

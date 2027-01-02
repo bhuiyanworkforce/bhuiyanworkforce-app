@@ -1,4 +1,4 @@
-import { fetchAll } from '../../lib/fetchAll'
+import { fetchAll, allRows } from '../../lib/fetchAll'
 import Paged from '../../components/Paged'
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { useLocation } from 'react-router-dom'
@@ -71,7 +71,7 @@ export default function Candidates() {
     // the Supabase project (not in a tracked migration), so it likely
     // still counts archived candidates too until it's updated by hand in
     // the SQL editor to add `WHERE archived_at IS NULL`.
-    const { data: rows } = await supabase.from('candidates').select('status').is('archived_at', null)
+    const { data: rows } = await allRows(() => supabase.from('candidates').select('status').is('archived_at', null))
     const counts = {}
     rows?.forEach(c => {
       const s = c.status || 'new'

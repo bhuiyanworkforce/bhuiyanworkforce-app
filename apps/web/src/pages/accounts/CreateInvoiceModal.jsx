@@ -4,6 +4,7 @@ import { supabase } from '../../lib/supabase'
 import { fetchSubAgentNames } from '../../lib/subAgents'
 import { useAuth } from '../../hooks/useAuth'
 import { X, Plus, Trash2 } from 'lucide-react'
+import { allRows } from '../../lib/fetchAll'
 
 export default function CreateInvoiceModal({ onClose, onSaved }) {
   const { profile } = useAuth()
@@ -21,7 +22,7 @@ export default function CreateInvoiceModal({ onClose, onSaved }) {
 
   useEffect(() => {
     Promise.all([
-      supabase.from('candidates').select('id, full_name, sub_agent_id').is('archived_at', null).order('full_name'),
+      allRows(() => supabase.from('candidates').select('id, full_name, sub_agent_id').is('archived_at', null).order('full_name')),
       fetchSubAgentNames(),
     ]).then(([{ data: cands }, { data: ags }]) => {
       setCandidates(cands || [])

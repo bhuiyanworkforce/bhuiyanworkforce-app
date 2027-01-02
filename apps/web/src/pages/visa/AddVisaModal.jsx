@@ -5,6 +5,7 @@ import { X } from 'lucide-react'
 import CountryPicker from '../../components/CountryPicker'
 import EmployerSelect from './EmployerSelect'
 import { visaProcess } from '../../lib/visaProcesses'
+import { allRows } from '../../lib/fetchAll'
 
 
 const VISA_TYPES = ['Work Permit','Visit Visa','Student Visa','Business Visa','Tourist Visa','Other']
@@ -22,8 +23,8 @@ export default function AddVisaModal({ onClose, onSaved }) {
   useEffect(() => {
     // Candidates with a live application are left out; refused or withdrawn ones come back.
     Promise.all([
-      supabase.from('candidates').select('id,full_name').is('archived_at', null).order('full_name'),
-      supabase.from('visa_applications').select('candidate_id').neq('status', 'rejected'),
+      allRows(() => supabase.from('candidates').select('id,full_name').is('archived_at', null).order('full_name')),
+      allRows(() => supabase.from('visa_applications').select('candidate_id').neq('status', 'rejected')),
     ]).then(([c, v]) => {
       if (c.error || v.error) { setError('Could not load candidates.'); return }
       const applied = new Set(v.data.map(row => row.candidate_id))

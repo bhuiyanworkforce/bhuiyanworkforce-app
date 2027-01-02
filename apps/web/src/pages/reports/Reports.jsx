@@ -13,7 +13,10 @@ import {
 import { Spinner } from '../../components/Skeleton'
 import { useAuth } from '../../context/AuthContext'
 import { buildBackup } from '../../lib/backup'
+import { backupFiles } from '../../lib/fileBackup'
+import { downloadPdfBlob as saveBlob } from '../../lib/invoicePdf'
 import { toCSV, downloadFile } from '../../lib/csv'
+import { allRows } from '../../lib/fetchAll'
 
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
 
@@ -21,8 +24,17 @@ async function runFullBackup(supabaseClient) {
   const backup = await buildBackup(supabaseClient)
   downloadFile(JSON.stringify(backup, null, 2), `bhuiyan-backup-${backup.exported_at.slice(0, 10)}.json`, 'application/json')
   const records = Object.values(backup.counts).reduce((n, c) => n + c, 0)
-  const summary = `Backup saved: ${records} records from ${Object.keys(backup.counts).length} tables. Uploaded files are not included.`
+  const summary = `Backup saved: ${records} records from ${Object.keys(backup.counts).length} tables. Now also tap Backup Uploaded Files.`
   alert(backup.warnings.length ? `${summary}\n\nNOT backed up:\n${backup.warnings.join('\n')}` : summary)
+}
+
+async function runFileBackup(supabaseClient, onProgress) {
+  const r = await backupFiles(supabaseClient, saveBlob, onProgress)
+  const lines = [r.total
+    ? `Saved ${r.saved} of ${r.total} uploaded files in ${r.parts} zip file(s). Check your Downloads folder has every part.`
+    : 'No uploaded files were found.']
+  if (r.failed.length) lines.push(`NOT backed up (${r.failed.length}):\n${r.failed.slice(0, 10).join('\n')}`)
+  alert(lines.join('\n\n'))
 }
 
 function exportCSV(rows, filename) {
@@ -32,13 +44,13 @@ function exportCSV(rows, filename) {
 }
 
 async function exportInvoicesCSV() {
-  const { data } = await supabase.from('invoices').select('invoice_no, status, total, issued_at, due_date, sub_agent_id, candidates(full_name)').order('issued_at', { ascending: false })
+  const { data } = await allRows(() => supabase.from('invoices').select('invoice_no, status, total, issued_at, due_date, sub_agent_id, candidates(full_name)').order('issued_at', { ascending: false }))
   const rows = await withSubAgentNames(data)
   exportCSV(rows.map(i => ({ Invoice: i.invoice_no, Candidate: i.candidates?.full_name||'', 'Sub Agent': i.sub_agents?.full_name||'', Amount: i.total||0, Status: i.status, 'Issue Date': i.issued_at?.split('T')[0]||'', 'Due Date': i.due_date||'' })), 'invoices')
 }
 
 async function exportPassportsCSV() {
-  const { data } = await supabase.from('passports').select('passport_no, status, issue_date, expiry_date, current_location, candidates(full_name, phone)').order('created_at', { ascending: false })
+  const { data } = await allRows(() => supabase.from('passports').select('passport_no, status, issue_date, expiry_date, current_location, candidates(full_name, phone)').order('created_at', { ascending: false }))
   exportCSV((data||[]).map(p => ({ 'Passport No': p.passport_no, Candidate: p.candidates?.full_name||'', Phone: p.candidates?.phone||'', Status: p.status, 'Issue Date': p.issue_date||'', 'Expiry Date': p.expiry_date||'', Location: p.current_location||'' })), 'passports')
 }
 
@@ -103,14 +115,14 @@ export default function Reports() {
         { data: finSummary },
         { data: finMonthly },
       ] = await Promise.all([
-        supabase.from('invoices')
+        allRows(() => supabase.from('invoices')
           .select('total, status, issued_at, sub_agent_id, candidates(full_name)')
           .gte('issued_at', from).lte('issued_at', to)
-          .order('issued_at', { ascending: true }),
-        supabase.from('passports').select('status, created_at'),
-        supabase.from('sub_agents').select('id, full_name, commission_rate'),
-        supabase.from('expenses').select('amount, category, date')
-          .gte('date', fromDay).lte('date', toDay),
+          .order('issued_at', { ascending: true })),
+        allRows(() => supabase.from('passports').select('status, created_at')),
+        allRows(() => supabase.from('sub_agents').select('id, full_name, commission_rate')),
+        allRows(() => supabase.from('expenses').select('amount, category, date')
+          .gte('date', fromDay).lte('date', toDay)),
         // Money actually received minus refunds paid, and all expenses, from the database.
         supabase.rpc('finance_summary', { p_from: fromDay, p_to: toDay }),
         supabase.rpc('finance_monthly', { p_from: fromDay, p_to: toDay }),
@@ -174,9 +186,9 @@ export default function Reports() {
 
     try {
       const [{ data: invoices }, { data: agents }, { data: refunds }] = await Promise.all([
-        supabase.from('invoices').select('id, total, status, candidate_id, sub_agent_id, candidates(full_name)').gte('issued_at', from),
-        supabase.from('sub_agents').select('id, commission_rate'),
-        supabase.from('refunds').select('amount, candidate_id').gte('refund_date', fromDay),
+        allRows(() => supabase.from('invoices').select('id, total, status, candidate_id, sub_agent_id, candidates(full_name)').gte('issued_at', from)),
+        allRows(() => supabase.from('sub_agents').select('id, commission_rate')),
+        allRows(() => supabase.from('refunds').select('amount, candidate_id').gte('refund_date', fromDay)),
       ])
 
       const agentMap = Object.fromEntries((agents || []).map(a => [a.id, Number.parseFloat(a.commission_rate) || 0]))
@@ -257,6 +269,19 @@ export default function Reports() {
   }
 
   async function exportFullBackup() { await runFullBackup(supabase) }
+
+  const [fileProgress, setFileProgress] = useState('')
+  async function exportFiles() {
+    if (fileProgress) return
+    setFileProgress('Listing files...')
+    try {
+      await runFileBackup(supabase, (n, total) => setFileProgress(`Downloading ${n} of ${total}...`))
+    } catch (err) {
+      alert(`File backup failed: ${err.message}`)
+    } finally {
+      setFileProgress('')
+    }
+  }
 
   const totalProfit = profitData.reduce((s, c) => s + c.profit, 0)
   const customLabel = period === 'custom' && (customFrom || customTo) ? `${customFrom || '…'} → ${customTo || 'today'}` : null
@@ -530,10 +555,11 @@ export default function Reports() {
               { label: 'Export Passports',            desc: 'All passport records and status',                  icon: Stamp,      fn: exportPassportsCSV, color: 'from-amber-500 to-orange-600'  },
               { label: 'Export Sub Agent Report',         desc: 'Performance and commission data',                  icon: Users,      fn: exportSubAgentsCSV,    color: 'from-pink-500 to-rose-600'     },
               { label: 'Export Profit per Candidate', desc: 'Revenue, commission, refunds, net profit',         icon: DollarSign, fn: exportProfitCSV,    color: 'from-emerald-500 to-teal-600'  },
-              { label: 'Full Backup (JSON)',          desc: 'All records (owner only). Uploaded files not included',  icon: Download,   fn: exportFullBackup,   color: 'from-slate-500 to-slate-600'   },
+              { label: 'Full Backup (JSON)',          desc: 'All records (owner only). Download the files separately',  icon: Download,   fn: exportFullBackup,   color: 'from-slate-500 to-slate-600'   },
+              { label: 'Backup Uploaded Files (ZIP)', desc: fileProgress || 'Documents and receipts (owner only)', icon: Download, fn: exportFiles, color: 'from-slate-500 to-slate-600' },
             ]
               // Other roles cannot read owner-only tables, so their copy would be incomplete.
-              .filter(item => ![exportFullBackup, exportSubAgentsCSV, exportProfitCSV].includes(item.fn) || profile?.role === 'owner')
+              .filter(item => ![exportFullBackup, exportFiles, exportSubAgentsCSV, exportProfitCSV].includes(item.fn) || profile?.role === 'owner')
               .map(({ label, desc, icon: Icon, fn, color }) => (
               <button key={label} onClick={fn}
                 className="flex items-center gap-4 bg-slate-800/60 hover:bg-slate-800 border border-slate-700/50 rounded-2xl px-4 py-4 transition-colors text-left">

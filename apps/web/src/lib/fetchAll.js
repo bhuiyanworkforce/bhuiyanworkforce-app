@@ -14,3 +14,13 @@ export async function fetchAll(build) {
   }
   return rows
 }
+
+// fetchAll for a query that expects { data, error } back. `query` builds a fresh
+// query each call; id is added as the last sort key so pages never overlap.
+export async function allRows(query) {
+  try {
+    return { data: await fetchAll((from, to) => query().order('id').range(from, to)), error: null }
+  } catch (error) {
+    return { data: null, error }
+  }
+}

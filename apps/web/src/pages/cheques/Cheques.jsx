@@ -11,6 +11,7 @@ import { Plus, X, ChevronRight, AlertTriangle, RefreshCw, Trash2 } from 'lucide-
 import { ListSkeleton } from '../../components/Skeleton'
 import VoucherButton from '../../components/VoucherButton'
 import { CHEQUE_REASONS } from '../../lib/constants'
+import { allRows } from '../../lib/fetchAll'
 
 const STATUS_COLOR = { pending:'bg-amber-500/15 text-amber-400', cleared:'bg-emerald-500/15 text-emerald-400', bounced:'bg-red-500/15 text-red-400', cancelled:'bg-slate-500/15 text-slate-400' }
 const TYPE_COLOR   = { receivable:'bg-blue-500/15 text-blue-400', payable:'bg-rose-500/15 text-rose-400' }
@@ -348,7 +349,7 @@ export default function Cheques() {
   const [refreshing, setRefreshing] = useState(false)
 
   const { data: cheques, loading, error, refresh } = useSupabaseQuery(
-    () => supabase.from('cheques').select('*').order('due_date', { ascending: true }),
+    () => allRows(() => supabase.from('cheques').select('*').order('due_date', { ascending: true })),
     [],
     { fallback: [] }
   )

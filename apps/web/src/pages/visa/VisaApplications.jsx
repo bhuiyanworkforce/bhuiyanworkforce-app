@@ -7,6 +7,7 @@ import AddVisaModal from './AddVisaModal'
 import VisaDetail from './VisaDetail'
 import { visaStepLabel } from '../../lib/visaProcesses'
 import { ListSkeleton } from '../../components/Skeleton'
+import { allRows } from '../../lib/fetchAll'
 
 const STATUS_COLOR = {
   draft:      'bg-slate-500/15 text-slate-400',
@@ -51,10 +52,10 @@ export default function VisaApplications() {
 
   async function fetchApps() {
     try {
-      const { data, error } = await supabase
+      const { data, error } = await allRows(() => supabase
         .from('visa_applications')
         .select('*, candidates(full_name), passports(passport_no)')
-        .order('created_at', { ascending: false })
+        .order('created_at', { ascending: false }))
       if (error) throw error
       setApps(data || [])
     } catch (err) {

@@ -13,6 +13,7 @@ import CandidateDetail from '../candidates/CandidateDetail'
 import { stageColor, stageLabel } from '../candidates/Candidates'
 import { safeDelete } from '../../lib/utils'
 import { isOtherCategory } from '../../lib/jobCategory'
+import { allRows } from '../../lib/fetchAll'
 
 export default function JobCategories() {
   const { profile } = useAuth()
@@ -54,7 +55,7 @@ export default function JobCategories() {
 
     const [{ data: cats }, { data: allCands }, { count: unassigned }] = await Promise.all([
       supabase.from('job_categories').select('*').order('sort_order'),
-      supabase.from('candidates').select('job_category_id').not('job_category_id', 'is', null).is('archived_at', null),
+      allRows(() => supabase.from('candidates').select('job_category_id').not('job_category_id', 'is', null).is('archived_at', null)),
       supabase.from('candidates').select('*', { count: 'exact', head: true }).is('job_category_id', null).is('archived_at', null),
     ])
 

@@ -4,6 +4,7 @@ import { supabase } from '../../lib/supabase'
 import { Scan } from 'lucide-react'
 import Modal from '../../components/Modal'
 import OCRScanner from './OCRScanner'
+import { allRows } from '../../lib/fetchAll'
 
 const EMPTY_FORM = {
   candidate_id: '', passport_no: '', issue_date: '',
@@ -23,7 +24,7 @@ export default function AddPassportModal({ open, onClose, onSaved }) {
       // Clear error and reset form every time the modal opens
       setError('')
       setForm(EMPTY_FORM)
-      supabase.from('candidates').select('id, full_name').is('archived_at', null).order('full_name')
+      allRows(() => supabase.from('candidates').select('id, full_name').is('archived_at', null).order('full_name'))
         .then(({ data }) => setCandidates(data || []))
     }
   }, [open])

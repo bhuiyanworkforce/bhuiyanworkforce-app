@@ -6,6 +6,7 @@ import { supabase } from '../../lib/supabase'
 import { safeDelete } from '../../lib/utils'
 import { X, Users, Wallet, TrendingUp, FileText, Plus, Trash2 } from 'lucide-react'
 import VoucherButton from '../../components/VoucherButton'
+import { allRows } from '../../lib/fetchAll'
 
 export default function SubAgentDetail({ subAgent, onClose }) {
   const { profile } = useAuth()
@@ -63,9 +64,9 @@ export default function SubAgentDetail({ subAgent, onClose }) {
 
   async function fetchData() {
     const [{ data: cands }, { data: invs }, { data: pays }] = await Promise.all([
-      supabase.from('candidates').select('*').eq('sub_agent_id', subAgent.id).is('archived_at', null).order('created_at', { ascending: false }),
-      supabase.from('invoices').select('*').eq('sub_agent_id', subAgent.id).order('issued_at', { ascending: false }),
-      supabase.from('sub_agent_payouts').select('*').eq('sub_agent_id', subAgent.id).order('paid_at', { ascending: false }),
+      allRows(() => supabase.from('candidates').select('*').eq('sub_agent_id', subAgent.id).is('archived_at', null).order('created_at', { ascending: false })),
+      allRows(() => supabase.from('invoices').select('*').eq('sub_agent_id', subAgent.id).order('issued_at', { ascending: false })),
+      allRows(() => supabase.from('sub_agent_payouts').select('*').eq('sub_agent_id', subAgent.id).order('paid_at', { ascending: false })),
     ])
     setCandidates(cands || [])
     setInvoices(invs || [])
@@ -111,7 +112,7 @@ export default function SubAgentDetail({ subAgent, onClose }) {
   const totalPaidOut = payouts.reduce((s, p) => s + Number.parseFloat(p.amount || 0), 0)
   const [payrollCommission, setPayrollCommission] = useState(0)
   useEffect(() => {
-    supabase.from('payroll').select('commission_amount').eq('sub_agent_id', subAgent.id).neq('status', 'cancelled')
+    allRows(() => supabase.from('payroll').select('commission_amount').eq('sub_agent_id', subAgent.id).neq('status', 'cancelled'))
       .then(({ data }) => setPayrollCommission((data || []).reduce((s, p) => s + Number(p.commission_amount || 0), 0)))
   }, [subAgent.id])
   const commissionOwed = commission - totalPaidOut - payrollCommission

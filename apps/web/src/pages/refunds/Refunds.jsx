@@ -6,6 +6,7 @@ import { supabase } from '../../lib/supabase'
 import { Plus, X, ChevronRight, AlertTriangle, RefreshCw } from 'lucide-react'
 import { ListSkeleton } from '../../components/Skeleton'
 import VoucherButton from '../../components/VoucherButton'
+import { allRows } from '../../lib/fetchAll'
 
 const STATUS_COLOR = {
   pending:  'bg-amber-500/15 text-amber-400',
@@ -33,7 +34,7 @@ function AddRefundModal({ onClose, onSaved }) {
   }, [onClose])
 
   useEffect(() => {
-    supabase.from('candidates').select('id, full_name').is('archived_at', null).order('full_name')
+    allRows(() => supabase.from('candidates').select('id, full_name').is('archived_at', null).order('full_name'))
       .then(({ data }) => setCandidates(data || []))
   }, [])
 
@@ -248,10 +249,10 @@ export default function Refunds() {
   async function fetchRefunds() {
     setError(null)
     try {
-      const { data, error: err } = await supabase
+      const { data, error: err } = await allRows(() => supabase
         .from('refunds')
         .select('*, candidates(full_name), invoices(invoice_no, total)')
-        .order('refund_date', { ascending: false })
+        .order('refund_date', { ascending: false }))
       if (err) throw err
       setRefunds(data || [])
     } catch {

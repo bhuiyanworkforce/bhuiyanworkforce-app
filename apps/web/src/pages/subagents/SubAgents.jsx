@@ -7,6 +7,7 @@ import { Plus, Users, Wallet, TrendingUp, AlertTriangle, RefreshCw } from 'lucid
 import AddSubAgentModal from './AddSubAgentModal'
 import SubAgentDetail from './SubAgentDetail'
 import { ListSkeleton } from '../../components/Skeleton'
+import { allRows } from '../../lib/fetchAll'
 
 function SubAgentsView() {
   const { profile } = useAuth()
@@ -28,9 +29,9 @@ function SubAgentsView() {
         { data: invoicesData },
         { data: candidateCounts },
       ] = await Promise.all([
-        supabase.from('sub_agents').select('*').order('created_at', { ascending: false }),
-        supabase.from('invoices').select('sub_agent_id, total, status'),
-        supabase.from('candidates').select('sub_agent_id').is('archived_at', null),
+        allRows(() => supabase.from('sub_agents').select('*').order('created_at', { ascending: false })),
+        allRows(() => supabase.from('invoices').select('sub_agent_id, total, status')),
+        allRows(() => supabase.from('candidates').select('sub_agent_id').is('archived_at', null)),
       ])
       if (e1) throw e1
 

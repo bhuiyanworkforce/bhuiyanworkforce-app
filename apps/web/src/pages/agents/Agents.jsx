@@ -8,6 +8,7 @@ import { supabase } from '../../lib/supabase'
 import { safeDelete, matchesEmailOrPhone } from '../../lib/utils'
 import { Plus, Search, Globe, X, ChevronRight, AlertTriangle, RefreshCw, Trash2, Pencil } from 'lucide-react'
 import { ListSkeleton } from '../../components/Skeleton'
+import { allRows } from '../../lib/fetchAll'
 
 const REGISTRY_OPTS = [
   { key: 'verified', label: 'Verified in registry', score: 0 },
@@ -329,7 +330,7 @@ export default function Agents() {
       if (err) throw err
       setAgents(data || [])
       // Overdue commission per agent, for the list. A failure only hides the label.
-      const { data: rows } = await supabase.from('agent_commissions').select('agent_id, amount, due_date, agent_payouts(amount)')
+      const { data: rows } = await allRows(() => supabase.from('agent_commissions').select('agent_id, amount, due_date, agent_payouts(amount)'))
       const byAgent = {}
       const today = todayInDhaka()
       for (const c of rows || []) byAgent[c.agent_id] = (byAgent[c.agent_id] || 0) + agentScore([], [], [c], today).overdue
